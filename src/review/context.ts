@@ -69,7 +69,7 @@ export function prepareDiffContext(files: SourceFile[], budgetChars: number, inc
   }
 
   const listing = files
-    .map((file) => `- ${file.path} (${file.status}${included.has(file.path) ? '' : ', not shown'})`)
+    .map((file) => `- ${promptAttribute(file.path)} (${file.status}${included.has(file.path) ? '' : ', not shown'})`)
     .join('\n');
   const sections = [
     `<changed_files>\n${listing}\n</changed_files>`,
