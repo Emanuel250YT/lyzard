@@ -108,7 +108,13 @@ export async function sweepRepository(
   const settings = config ?? (await loadRepoConfig(octokit, repo, defaultBranch)).config;
   if (!settings.cleanup.merged_branches) return null;
   lastSwept.set(key, now);
-  const deleted = await sweepMergedBranches(octokit, repo, defaultBranch, log);
+  let deleted: number;
+  try {
+    deleted = await sweepMergedBranches(octokit, repo, defaultBranch, log);
+  } catch (error) {
+    lastSwept.delete(key);
+    throw error;
+  }
   log.info({ repo: key, deleted }, 'merged branches swept');
   return deleted;
 }
