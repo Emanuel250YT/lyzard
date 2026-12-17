@@ -21,4 +21,10 @@ export class MemoryStateLedger implements StateLedger {
   txUrl(): string | null {
     return null;
   }
+
+  readonly contractId = null;
+
+  contractUrl(): string | null {
+    return null;
+  }
 }
