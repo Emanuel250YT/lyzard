@@ -156,6 +156,20 @@ export async function runProjectJob(octokit: Octokit, deps: AppDeps, store: Proj
       (progress) => update({ progress: { step: progress.stage, part: progress.part, parts: progress.parts } }),
     );
     update({ result: run.result, usage: run.usage, progress: { step: 'recording', part: run.parts, parts: run.parts } });
+    if (run.skipped.length > 0) {
+      // Parts whose answer stayed unusable: the coverage line counts only what the report covers.
+      const skipped = new Set(run.skipped);
+      const covered = files.filter((file) => !skipped.has(file.path));
+      update({
+        coverage: {
+          filesRead: covered.length,
+          filesTotal: selection.candidates.length,
+          charsRead: covered.reduce((total, file) => total + file.content.length, 0),
+          charsTotal: selection.candidateChars,
+        },
+      });
+      log.warn({ skippedFiles: skipped.size }, 'project review skipped parts with unusable answers');
+    }
 
     if (deps.ledger) {
       try {

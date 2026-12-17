@@ -3,11 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseRepoConfig } from '@/config/repo-config';
+import { LlmInvalidOutputError } from '@/llm/client';
 import { chunkFiles, filePriority, renderTree, selectProjectFiles } from '@/project/collect';
 import { type ProjectCall, type ProjectInput, buildSinglePrompt, normalizeFindings, runProjectReview } from '@/project/engine';
 import type { ProjectReportOutput } from '@/project/schema';
 import { ProjectStore, reportDigest, reportLedgerEntry } from '@/project/store';
-import { fakeLlm } from '@test/helpers';
+import { fakeLlm, fakeUsage } from '@test/helpers';
 
 const config = parseRepoConfig('').config;
 const entry = (path: string, size = 100) => ({ path, sha: path, size });
@@ -170,6 +171,28 @@ describe('project review engine', () => {
     expect(parts[1]!.prompt).toContain('<file path="a/three.ts"');
     // The synthesis runs once, on another tier: nothing to share, so nothing is cached.
     expect(llm.calls.find((call) => call.label === 'project-synthesis')!.context).toBe('');
+  });
+
+  it('skips a part whose answer stays malformed and reports the files it did not cover', async () => {
+    const big = (path: string) => ({ path, content: `export const x = 1;\n${'// filler line\n'.repeat(8_000)}` });
+    const files = [big('a/one.ts'), big('b/two.ts'), big('a/three.ts'), big('b/four.ts')];
+    let parts = 0;
+    const llm = fakeLlm({
+      'project-part': () => {
+        parts += 1;
+        return parts === 1 ? new LlmInvalidOutputError('bad json', fakeUsage('claude-sonnet-5-5')) : { notes: 'Part notes.', findings: [] };
+      },
+      'project-synthesis': report({ findings: [] }),
+    });
+    const run = await runProjectReview(llm, directCall, input({ files, tree: files.map((file) => file.path) }));
+    expect(run.parts).toBe(2);
+    expect(run.skipped).toEqual(['a/one.ts', 'a/three.ts']);
+    expect(run.usage.costUsd).toBeCloseTo(0.03);
+    expect(llm.calls.find((call) => call.label === 'project-synthesis')!.prompt).toContain('could not be reviewed; its 2 files');
+
+    const broken = fakeLlm({ 'project-part': new LlmInvalidOutputError('bad json', fakeUsage('claude-sonnet-5-5')) });
+    await expect(runProjectReview(broken, directCall, input({ files, tree: files.map((file) => file.path) }))).rejects.toThrow(LlmInvalidOutputError);
+    expect(broken.calls.some((call) => call.label === 'project-synthesis')).toBe(false);
   });
 
   it('clamps lines to the file and drops findings outside it', () => {

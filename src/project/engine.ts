@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { defuseTags, numberLines, promptAttribute, restoreAttribute } from '@/core/text';
 import type { ContextDoc } from '@/github/repo-context';
 import { LANGUAGE_NAMES, type Language, SEVERITY_RANK, type Severity } from '@/i18n/messages';
-import type { LlmClient, ModelChoice, Usage } from '@/llm/client';
+import { type LlmClient, LlmInvalidOutputError, LlmRefusalError, LlmTruncatedError, type ModelChoice, type Usage } from '@/llm/client';
 import { PROJECT_SYSTEM_PROMPT } from '@/llm/prompts';
 import { type ProjectFile, chunkFiles, renderTree } from '@/project/collect';
 import {
@@ -213,17 +213,25 @@ export interface ProjectRun {
   result: ProjectResult;
   usage: Usage;
   parts: number;
+  /** Files of parts whose answer was unusable even after a retry: the report does not cover them. */
+  skipped: string[];
 }
 
-/**
- * Reviews a whole project: one request when it fits, otherwise one request per part (balanced tier
- * unless the part is sensitive) and a final synthesis on the deepest tier.
- */
+/** Answers another attempt could not fix, after the router already retried them. */
+function isAnswerFailure(error: unknown): error is LlmInvalidOutputError | LlmTruncatedError | LlmRefusalError {
+  return error instanceof LlmInvalidOutputError || error instanceof LlmTruncatedError || error instanceof LlmRefusalError;
+}
+
 /** Whether the files fit one request (no parts, no synthesis). */
 export function fitsSinglePass(files: ProjectFile[]): boolean {
   return files.reduce((total, file) => total + file.content.length, 0) <= SINGLE_PASS_CHARS;
 }
 
+/**
+ * Reviews a whole project: one request when it fits, otherwise one request per part (balanced tier
+ * unless the part is sensitive) and a final synthesis on the deepest tier. A part whose answer stays
+ * unusable is skipped and listed in `skipped`, so one bad answer does not lose the whole report.
+ */
 export async function runProjectReview(
   llm: LlmClient,
   call: ProjectCall,
@@ -263,25 +271,38 @@ export async function runProjectReview(
       (output) => output.usage,
       reportCheck,
     );
-    return { result: finish(result.data), usage, parts: 1 };
+    return { result: finish(result.data), usage, parts: 1, skipped: [] };
   }
 
   const chunks = chunkFiles(input.files, PART_CHARS, input.groupOf);
   const outputs: ProjectPartOutput[] = [];
   const usages: Usage[] = [];
+  const skipped: string[] = [];
+  let lastFailure: unknown = null;
   for (const [index, files] of chunks.entries()) {
     await onProgress({ stage: 'part', part: index + 1, parts: chunks.length });
     const partLines = new Map(files.map((file) => [file.path, lineCounts.get(file.path)!]));
     const prompt = buildPartPrompt(input, files, index + 1, chunks.length);
     const chars = files.reduce((total, file) => total + file.content.length, 0);
-    const { result, usage } = await call(
-      signals(files, 'part', chars),
-      (choice) =>
-        // Parts run one after another on the same tier: each one reads the shared context from the cache.
-        llm.structured({ label: 'project-part', model: choice.model, effort: choice.effort, schema: ProjectPartSchema, system: PROJECT_SYSTEM_PROMPT, ...prompt, maxTokens: 16_000 }),
-      (output) => output.usage,
-      (output) => strayProblem(output.data.findings.length, normalizeFindings(output.data.findings, partLines, Infinity).stray),
-    );
+    let answer: { result: { data: ProjectPartOutput; usage: Usage }; usage: Usage };
+    try {
+      answer = await call(
+        signals(files, 'part', chars),
+        (choice) =>
+          // Parts run one after another on the same tier: each one reads the shared context from the cache.
+          llm.structured({ label: 'project-part', model: choice.model, effort: choice.effort, schema: ProjectPartSchema, system: PROJECT_SYSTEM_PROMPT, ...prompt, maxTokens: 16_000 }),
+        (output) => output.usage,
+        (output) => strayProblem(output.data.findings.length, normalizeFindings(output.data.findings, partLines, Infinity).stray),
+      );
+    } catch (error) {
+      if (!isAnswerFailure(error)) throw error;
+      lastFailure = error;
+      if (error.usage) usages.push(error.usage);
+      skipped.push(...files.map((file) => file.path));
+      outputs.push({ notes: `This part could not be reviewed; its ${files.length} files are not covered by this report.`, findings: [] });
+      continue;
+    }
+    const { result, usage } = answer;
     // Only findings that point at this part's files reach the synthesis.
     const kept = normalizeFindings(result.data.findings, partLines, 25).findings;
     outputs.push({
@@ -300,6 +321,8 @@ export async function runProjectReview(
     usages.push(usage);
   }
 
+  if (skipped.length === input.files.length) throw lastFailure;
+
   await onProgress({ stage: 'synthesis', part: chunks.length, parts: chunks.length });
   const prompt = joined(buildSynthesisPrompt(input, outputs));
   const { result, usage } = await call(
@@ -309,5 +332,5 @@ export async function runProjectReview(
     reportCheck,
   );
   usages.push(usage);
-  return { result: finish(result.data), usage: sumUsage(usages), parts: chunks.length };
+  return { result: finish(result.data), usage: sumUsage(usages), parts: chunks.length, skipped };
 }

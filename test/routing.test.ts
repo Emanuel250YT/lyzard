@@ -3,9 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Anthropic from '@anthropic-ai/sdk';
 import { afterEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { SpendBudget } from '@/core/budget';
 import { createLogger } from '@/core/logger';
-import { LlmInvalidOutputError, type ModelChoice } from '@/llm/client';
+import { LlmInvalidOutputError, type ModelChoice, outputFormat } from '@/llm/client';
 import { DEFAULT_TIER_MODELS, estimateCostUsd } from '@/llm/models';
 import { RoutingMemory } from '@/routing/memory';
 import { ModelRouter } from '@/routing/model-router';
@@ -211,6 +212,42 @@ describe('ModelRouter.run', () => {
     expect(usage.costUsd).toBeCloseTo(0.02);
     expect(usage.inputTokens).toBe(2000);
     expect(usage.route).toEqual({ tier: 'balanced', reason: 'docs-only', adjustments: ['escalated'], attempts: 2 });
+  });
+
+  it('retries a malformed answer once on the deepest tier, then gives up', async () => {
+    const router = new ModelRouter(settings, null, null, logger);
+    const deep = signals({ sensitiveFiles: 1 });
+    let calls = 0;
+    const { usage } = await router.run('acme/app', deep, auto, {
+      attempt: async (choice) => {
+        calls += 1;
+        if (calls === 1) throw new LlmInvalidOutputError('bad json', fakeUsage(choice.model));
+        return { usage: fakeUsage(choice.model) };
+      },
+      usageOf: (value) => value.usage,
+    });
+    expect(calls).toBe(2);
+    expect(usage.model).toBe('claude-opus-5-5');
+    expect(usage.costUsd).toBeCloseTo(0.02);
+
+    let failures = 0;
+    await expect(
+      router.run('acme/app', deep, auto, {
+        attempt: async (choice): Promise<{ usage: ReturnType<typeof fakeUsage> }> => {
+          failures += 1;
+          throw new LlmInvalidOutputError('bad json', fakeUsage(choice.model));
+        },
+        usageOf: (value) => value.usage,
+      }),
+    ).rejects.toThrow(LlmInvalidOutputError);
+    expect(failures).toBe(2);
+  });
+
+  it('sends the output schema without the SDK parser, so bad JSON reaches Lyzard', () => {
+    const format = outputFormat(z.object({ verdict: z.string() }));
+    expect(format.type).toBe('json_schema');
+    expect('parse' in format).toBe(false);
+    expect(format.schema).toMatchObject({ type: 'object', properties: { verdict: { type: 'string' } } });
   });
 
   it('escalates when a result fails its check and learns from it', async () => {

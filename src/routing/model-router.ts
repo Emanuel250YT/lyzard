@@ -94,6 +94,7 @@ export class ModelRouter {
     let total: Usage | null = null;
     let attempts = 0;
     let qualityEscalation = false;
+    let retriedInPlace = false;
 
     for (;;) {
       attempts += 1;
@@ -102,11 +103,17 @@ export class ModelRouter {
         result = await task.attempt({ model: route.model, effort: route.effort });
       } catch (error) {
         total = addUsage(total, isQualityFailure(error) ? error.usage : undefined);
-        const next = isQualityFailure(error)
+        let next = isQualityFailure(error)
           ? escalateRoute(route, preferences, this.settings)
           : isUnavailable(error)
             ? alternateRoute(route, preferences, this.settings)
             : null;
+        // Malformed JSON is rare and rarely happens twice: with no stronger model left, try the same
+        // one once more instead of failing the job.
+        if (!next && error instanceof LlmInvalidOutputError && !retriedInPlace) {
+          retriedInPlace = true;
+          next = route;
+        }
         if (isQualityFailure(error)) qualityEscalation = true;
         if (!next) {
           if (qualityEscalation) this.remember(repository, signals, first, true);
