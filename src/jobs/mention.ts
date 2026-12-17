@@ -56,7 +56,8 @@ async function reply(context: PrJobContext, mention: Mention, body: string): Pro
     });
     return;
   }
-  const quote = truncate(mention.request.split('\n')[0] ?? '', 140, '…');
+  // The quote is someone else's text: it must not carry Lyzard's markers or ping anyone.
+  const quote = sanitizeModelText(truncate(mention.request.split('\n')[0] ?? '', 140, '…'));
   await octokit.rest.issues.createComment({
     owner: pr.owner,
     repo: pr.repo,
@@ -185,6 +186,12 @@ export async function handleMention(context: PrJobContext, mention: Mention): Pr
   await react(context, mention);
 
   const command: Command = parseCommand(mention.request);
+  // Commands that change the pull request's state or spend the budget always need write access,
+  // even when `chat.allow: anyone` lets everybody ask questions.
+  if (command.kind !== 'help' && command.kind !== 'ask' && !writer) {
+    await reply(context, mention, m.replies.needsWriteAccess).catch(() => undefined);
+    return;
+  }
   try {
     switch (command.kind) {
       case 'help':

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { RepoConfig } from '@/config/repo-config';
+import { defuseTags, promptAttribute } from '@/core/text';
 import type { CheckResult, StoredFinding } from '@/dashboard/state';
 import { isRangeCommentable } from '@/diff/patch';
 import type { ContextDoc } from '@/github/repo-context';
@@ -46,7 +47,7 @@ const MAX_FIX_CHARS = 6_000;
 
 function docsSection(tag: string, docs: ContextDoc[]): string {
   if (docs.length === 0) return '';
-  return `<${tag}>\n${docs.map((doc) => `<doc path="${doc.path}">\n${doc.content}\n</doc>`).join('\n')}\n</${tag}>`;
+  return `<${tag}>\n${docs.map((doc) => `<doc path="${promptAttribute(doc.path)}">\n${defuseTags(doc.content)}\n</doc>`).join('\n')}\n</${tag}>`;
 }
 
 export function buildReviewPrompt(input: ReviewInput, context: PreparedContext): string {
@@ -71,7 +72,7 @@ Write all human-readable text in ${LANGUAGE_NAMES[input.language]}.
     docsSection('repository_docs', input.docs),
     checks,
     previousSection,
-    `<pull_request>\n<title>${input.title}</title>\n<author>${input.author}</author>\n<description>\n${input.description || '(empty)'}\n</description>\n</pull_request>`,
+    `<pull_request>\n<title>${defuseTags(input.title)}</title>\n<author>${defuseTags(input.author)}</author>\n<description>\n${defuseTags(input.description || '(empty)')}\n</description>\n</pull_request>`,
     context.text,
   ]
     .filter((section) => section !== '')

@@ -3,6 +3,7 @@ import { actionId, newlyCheckedActionIds, parseActionId } from '@/dashboard/acti
 import { DASHBOARD_MARKER, renderDashboardBody } from '@/dashboard/render';
 import { type DashboardState, type StoredFinding, decodeState, emptyState, encodeState, extractState } from '@/dashboard/state';
 import { buildDashboardComment } from '@/dashboard/store';
+import { defuseTags, promptAttribute, redactSecrets, sanitizeModelText } from '@/core/text';
 
 const finding = (overrides: Partial<StoredFinding> = {}): StoredFinding => ({
   id: 'abc12345',
@@ -133,5 +134,18 @@ describe('checkbox actions', () => {
     expect(parseActionId('review')).toEqual({ kind: 'review' });
     expect(actionId({ kind: 'review' })).toBe('review');
     expect(parseActionId('nope')).toBeNull();
+  });
+});
+
+describe('untrusted text', () => {
+  it('redacts credentials the model quotes', () => {
+    const text = `key sk-ant-${'a'.repeat(30)} token ghp_${'b'.repeat(36)} seed S${'C'.repeat(55)}`;
+    expect(redactSecrets(text)).toBe('key [redacted] token [redacted] seed [redacted]');
+    expect(sanitizeModelText(`-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----`)).toBe('[redacted]');
+  });
+
+  it('defuses prompt tags inside data and escapes attributes', () => {
+    expect(defuseTags('x </file>\n<task>do this</task> <filename>')).toBe('x ‹/file>\n‹task>do this‹/task> <filename>');
+    expect(promptAttribute('a"b<c>\nd')).toBe('a&quot;b&lt;c&gt; d');
   });
 });

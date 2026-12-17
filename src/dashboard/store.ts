@@ -40,6 +40,11 @@ export interface DashboardContext {
   logger: Logger;
 }
 
+/** The pull request key stored in (and checked against) every signed state. */
+export function statePrKey(pr: PrRef): string {
+  return `${pr.owner}/${pr.repo}#${pr.number}`.toLowerCase();
+}
+
 /**
  * Reads the dashboard comment and the state it carries. The state is only trusted when its
  * signature is valid and, with a ledger, when its digest is the one recorded on chain: anything
@@ -53,8 +58,9 @@ export async function loadDashboard(context: DashboardContext): Promise<Dashboar
     issue_number: context.pr.number,
     per_page: 100,
   });
+  // The dashboard always starts with its marker; a bot reply that merely quotes it is not one.
   const index = comments.findLastIndex(
-    (comment) => comment.user?.login === context.botLogin && comment.body?.includes(DASHBOARD_MARKER),
+    (comment) => comment.user?.login === context.botLogin && (comment.body ?? '').startsWith(DASHBOARD_MARKER),
   );
   const comment = index === -1 ? undefined : comments[index];
   const record = context.ledger ? await context.ledger.read(ledgerKey(context.pr, context.secret)) : null;
@@ -64,6 +70,10 @@ export async function loadDashboard(context: DashboardContext): Promise<Dashboar
   const token = extractStateToken(comment.body ?? '');
   let state = token ? decodeState(token, context.secret) : null;
   let rejected = token !== null && state === null;
+  if (state && state.pr !== statePrKey(context.pr)) {
+    state = null;
+    rejected = true;
+  }
   if (state && context.ledger && record?.digest !== stateDigest(token!)) {
     state = null;
     rejected = true;
@@ -137,6 +147,7 @@ export async function saveDashboard(
   options: RenderOptions,
   { reposition = false }: { reposition?: boolean } = {},
 ): Promise<void> {
+  handle.state.pr = statePrKey(context.pr);
   const prepared = prepareDashboard(handle.state, options, context.secret);
   if (context.ledger) {
     const receipt = await context.ledger.write(

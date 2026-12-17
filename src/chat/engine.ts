@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { EditSchema, validateEdits } from '@/ci/engine';
-import { numberLines, truncate } from '@/core/text';
+import { defuseTags, numberLines, promptAttribute, truncate } from '@/core/text';
 import type { StoredFinding } from '@/dashboard/state';
 import type { SearchReplaceEdit } from '@/diff/edits';
 import { LANGUAGE_NAMES, type Language } from '@/i18n/messages';
@@ -45,26 +45,26 @@ export interface ChatResult {
 export function buildChatPrompt(input: ChatInput): string {
   const findings = input.findings.filter((finding) => finding.status === 'open');
   const thread = input.thread
-    ? `<thread path="${input.thread.path}"${input.thread.line ? ` line="${input.thread.line}"` : ''}>\n<diff_hunk>\n${input.thread.diffHunk}\n</diff_hunk>\n${input.thread.comments
-        .map((comment) => `<comment author="${comment.author}">\n${truncate(comment.body, 4000)}\n</comment>`)
+    ? `<thread path="${promptAttribute(input.thread.path)}"${input.thread.line ? ` line="${input.thread.line}"` : ''}>\n<diff_hunk>\n${defuseTags(input.thread.diffHunk)}\n</diff_hunk>\n${input.thread.comments
+        .map((comment) => `<comment author="${promptAttribute(comment.author)}">\n${defuseTags(truncate(comment.body, 4000))}\n</comment>`)
         .join('\n')}\n</thread>`
     : '';
   const extra = [...input.extraFiles]
-    .map(([path, content]) => `<file path="${path}" note="line-numbered">\n${numberLines(content)}\n</file>`)
+    .map(([path, content]) => `<file path="${promptAttribute(path)}" note="line-numbered">\n${defuseTags(numberLines(content))}\n</file>`)
     .join('\n\n');
   return [
     `<task>
 Reply to ${input.request.author}'s comment on this pull request. Write the reply in ${LANGUAGE_NAMES[input.language]}.
 ${input.canCommit ? 'You may return edits; they will be pushed as a commit to the pull request branch.' : 'You cannot push commits here: return no edits, and if a change is wanted show it as a code block in the reply.'}
 </task>`,
-    `<pull_request>\n<title>${input.title}</title>\n<description>\n${truncate(input.description || '(empty)', 4000)}\n</description>\n</pull_request>`,
+    `<pull_request>\n<title>${defuseTags(input.title)}</title>\n<description>\n${defuseTags(truncate(input.description || '(empty)', 4000))}\n</description>\n</pull_request>`,
     findings.length === 0
       ? ''
       : `<open_review_findings>\n${findings.map((finding) => `- ${finding.severity} ${finding.path}:${finding.startLine} ${finding.title}`).join('\n')}\n</open_review_findings>`,
     thread,
     input.diff.text,
     extra,
-    `<request author="${input.request.author}">\n${input.request.text}\n</request>`,
+    `<request author="${promptAttribute(input.request.author)}">\n${defuseTags(input.request.text)}\n</request>`,
   ]
     .filter((section) => section !== '')
     .join('\n\n');

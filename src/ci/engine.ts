@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { CiFailure } from '@/ci/collect';
-import { numberLines, truncate } from '@/core/text';
+import { defuseTags, numberLines, promptAttribute, truncate } from '@/core/text';
 import type { CiGroupState } from '@/dashboard/state';
 import { type SearchReplaceEdit, applySearchReplace } from '@/diff/edits';
 import { LANGUAGE_NAMES, type Language } from '@/i18n/messages';
@@ -46,18 +46,18 @@ export function buildCiPrompt(input: CiInput): string {
   const failures = input.failures
     .map(
       (failure) =>
-        `<ci_failure key="${failure.key}" name="${failure.name}"${failure.failedStep ? ` failed_step="${failure.failedStep}"` : ''}>\n${failure.log}\n</ci_failure>`,
+        `<ci_failure key="${promptAttribute(failure.key)}" name="${promptAttribute(failure.name)}"${failure.failedStep ? ` failed_step="${promptAttribute(failure.failedStep)}"` : ''}>\n${defuseTags(failure.log)}\n</ci_failure>`,
     )
     .join('\n\n');
   const extra = [...input.extraFiles]
-    .map(([path, content]) => `<file path="${path}" note="mentioned in the logs, line-numbered">\n${numberLines(content)}\n</file>`)
+    .map(([path, content]) => `<file path="${promptAttribute(path)}" note="mentioned in the logs, line-numbered">\n${defuseTags(numberLines(content))}\n</file>`)
     .join('\n\n');
   return [
     `<task>
 Diagnose the failed CI jobs of this pull request. Write all human-readable text in ${LANGUAGE_NAMES[input.language]}.
 Failure keys: ${input.failures.map((failure) => failure.key).join(', ')}
 </task>`,
-    `<pull_request>\n<title>${input.title}</title>\n<description>\n${truncate(input.description || '(empty)', 4000)}\n</description>\n</pull_request>`,
+    `<pull_request>\n<title>${defuseTags(input.title)}</title>\n<description>\n${defuseTags(truncate(input.description || '(empty)', 4000))}\n</description>\n</pull_request>`,
     failures,
     input.diff.text,
     extra,

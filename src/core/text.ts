@@ -1,11 +1,45 @@
 const ZERO_WIDTH_SPACE = String.fromCharCode(0x200b);
 
+/** Well-known credential formats. Model output quoting one of them is redacted before anyone sees it. */
+const SECRET_PATTERNS: RegExp[] = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+  /\bsk-ant-[A-Za-z0-9_-]{16,}/g,
+  /\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}/g,
+  /\bgh[pousr]_[A-Za-z0-9]{30,}\b/g,
+  /\bgithub_pat_[A-Za-z0-9_]{40,}\b/g,
+  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
+  /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/g,
+  /\bS[A-Z2-7]{55}\b/g,
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
+];
+
+export function redactSecrets(text: string): string {
+  return SECRET_PATTERNS.reduce((result, pattern) => result.replace(pattern, '[redacted]'), text);
+}
+
+/** Tags Lyzard uses to fence data in prompts. */
+const PROMPT_TAG = /<(\/?)(task|file|doc|diff|diff_hunk|changed_files|omitted_files|pull_request|title|author|description|request|thread|comment|ci_failure|custom_checks|check|previous_findings|open_review_findings|repository|repository_tree|repository_rules|repository_docs|part|part_notes|candidate_findings)(?=[\s>/])/gi;
+
+/**
+ * Defuses Lyzard's own prompt tags inside untrusted data, so code or a PR description that contains
+ * `</file>` cannot close the block it sits in and pose as instructions.
+ */
+export function defuseTags(text: string): string {
+  return text.replace(PROMPT_TAG, '‹$1$2');
+}
+
+/** A value placed inside a prompt tag attribute (`path="..."`): no quotes, brackets or line breaks. */
+export function promptAttribute(text: string): string {
+  return text.replace(/[&"<>\r\n]/g, (char) => ({ '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' })[char] ?? ' ');
+}
+
 /**
  * Cleans text written by the model before it is posted to GitHub: hidden HTML comments could forge
- * Lyzard's own markers, and bare @mentions would notify people who never asked to be pinged.
+ * Lyzard's own markers, bare @mentions would notify people who never asked to be pinged, and quoted
+ * credentials would leak.
  */
 export function sanitizeModelText(text: string): string {
-  return text
+  return redactSecrets(text)
     .replace(/<!--/g, '&lt;!--')
     .replace(/-->/g, '--&gt;')
     .replace(/@(?=[A-Za-z0-9])/g, `@${ZERO_WIDTH_SPACE}`);

@@ -78,6 +78,11 @@ export interface ActionStatus {
 
 export interface DashboardState {
   v: 1;
+  /**
+   * The pull request this state belongs to ("owner/repo#number", lowercase). Part of the signed
+   * payload, so a state copied to another pull request is rejected even without a ledger.
+   */
+  pr?: string;
   paused: boolean;
   /** Head commit Lyzard is currently reviewing, shown as "Reviewing…" until the result lands. */
   reviewingSha: string | null;
