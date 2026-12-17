@@ -60,6 +60,8 @@ export async function deleteMergedBranch(octokit: Octokit, repo: RepoRef, defaul
     throw error;
   }
   if (tip !== branch.headSha) return 'moved';
+  const { data: details } = await octokit.rest.repos.getBranch({ ...repo, branch: branch.headRef });
+  if (details.protected) return 'protected';
   const { data: open } = await octokit.rest.pulls.list({ ...repo, state: 'open', head: `${repo.owner}:${branch.headRef}`, per_page: 1 });
   if (open.length > 0) return 'open-pull-request';
   return retargetAndDelete(octokit, repo, branch.headRef, branch.baseRef);
