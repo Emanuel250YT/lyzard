@@ -127,7 +127,8 @@ describe('routing in jobs', () => {
     const llm = fakeLlm({ review: REVIEW_OUTPUT });
     await reviewPullRequest({ octokit: env.gh.octokit(), pr: { owner: 'acme', repo: 'app', number: 1 }, deps: testDeps(llm) }, 'auto');
     expect(llm.calls[0]).toMatchObject({ model: 'claude-sonnet-5-5', effort: 'medium' });
-    expect(env.comments[0]!.body).toContain('with claude-sonnet-5-5 (auto: small change)');
+    expect(env.comments[0]!.body).toContain(`Reviewed ${HEAD.slice(0, 7)} (auto: small change) ·`);
+    expect(env.comments[0]!.body).not.toMatch(/claude/i);
   });
 
   it('escalates a review whose findings miss the diff', async () => {

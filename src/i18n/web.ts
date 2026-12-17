@@ -49,7 +49,7 @@ export interface WebMessages {
   category: Record<ProjectCategory, string>;
   lines: (start: number, end: number) => string;
   coverage: (filesRead: number, filesTotal: number, charsRead: string, charsTotal: string) => string;
-  cost: (model: string, cost: string) => string;
+  cost: (cost: string) => string;
   anchor: { verified: (network: string, seq: number) => string; mismatch: string; unrecorded: string; transaction: string };
   failed: string;
   tryAgain: string;
@@ -122,7 +122,7 @@ const en: WebMessages = {
   },
   lines: (start, end) => (start === end ? `line ${start}` : `lines ${start}–${end}`),
   coverage: (read, total, chars, charsTotal) => `Read ${read} of ${total} files (${chars} of ${charsTotal} characters).`,
-  cost: (model, cost) => `Reviewed with ${model}, about ${cost}.`,
+  cost: (cost) => `This review cost about ${cost}.`,
   anchor: {
     verified: (network, seq) => `Recorded on Stellar ${network} (record #${seq}); this report matches the record.`,
     mismatch: 'This report does not match its record on Stellar: it was changed after Lyzard wrote it.',
@@ -207,7 +207,7 @@ const es: WebMessages = {
   },
   lines: (start, end) => (start === end ? `línea ${start}` : `líneas ${start}–${end}`),
   coverage: (read, total, chars, charsTotal) => `Leyó ${read} de ${total} archivos (${chars} de ${charsTotal} caracteres).`,
-  cost: (model, cost) => `Revisado con ${model}, unos ${cost}.`,
+  cost: (cost) => `Esta revisión costó unos ${cost}.`,
   anchor: {
     verified: (network, seq) => `Registrado en Stellar ${network} (registro #${seq}); este informe coincide con el registro.`,
     mismatch: 'Este informe no coincide con su registro en Stellar: lo cambiaron después de que Lyzard lo escribió.',

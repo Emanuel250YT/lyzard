@@ -16,9 +16,9 @@ export type Verdict = 'approve' | 'comment' | 'request_changes';
 export type CiCategory = 'code' | 'flaky' | 'infrastructure';
 export type CheckStatus = 'pass' | 'fail' | 'not_applicable';
 
+/** What the dashboard footer says about a review. It never names the model: only tokens and cost. */
 export interface FooterInfo {
   sha: string;
-  model: string;
   /** How the model was picked, already translated; null when it was not routed. */
   route: string | null;
   input: string;
@@ -156,8 +156,8 @@ const en: Messages = {
   actionFailed: (reason) => `⚠️ Could not apply: ${reason}`,
   appliedFinding: (sha) => `✅ Fixed in ${sha}`,
   checkHeader: { name: 'Check', result: 'Result', details: 'Details' },
-  footer: ({ sha, model, route, input, cached, output, costUsd }) =>
-    `Reviewed ${sha} with ${model}${route ? ` (${route})` : ''} · ${input} input${cached ? ` (${cached} cached)` : ''} / ${output} output tokens · ${formatUsd(costUsd, 'en')}`,
+  footer: ({ sha, route, input, cached, output, costUsd }) =>
+    `Reviewed ${sha}${route ? ` (${route})` : ''} · ${input} input${cached ? ` (${cached} cached)` : ''} / ${output} output tokens · ${formatUsd(costUsd, 'en')}`,
   routeReason: {
     pinned: 'model set by the operator',
     'repo-config': 'set in .lyzard.yml',
@@ -291,8 +291,8 @@ const es: Messages = {
   actionFailed: (reason) => `⚠️ No se pudo aplicar: ${reason}`,
   appliedFinding: (sha) => `✅ Arreglado en ${sha}`,
   checkHeader: { name: 'Chequeo', result: 'Resultado', details: 'Detalle' },
-  footer: ({ sha, model, route, input, cached, output, costUsd }) =>
-    `Revisado ${sha} con ${model}${route ? ` (${route})` : ''} · ${input} tokens de entrada${cached ? ` (${cached} desde caché)` : ''} / ${output} de salida · ${formatUsd(costUsd, 'es')}`,
+  footer: ({ sha, route, input, cached, output, costUsd }) =>
+    `Revisado ${sha}${route ? ` (${route})` : ''} · ${input} tokens de entrada${cached ? ` (${cached} desde caché)` : ''} / ${output} de salida · ${formatUsd(costUsd, 'es')}`,
   routeReason: {
     pinned: 'modelo fijado por el operador',
     'repo-config': 'fijado en .lyzard.yml',
