@@ -33,6 +33,10 @@ export const RepoConfigSchema = z
         skip_label: z.string().default('lyzard-skip'),
         /** Characters of diff + file contents sent to Claude per review (cost cap). */
         max_context_chars: z.number().int().min(20_000).max(3_000_000).default(400_000),
+        /** After a push, send only the files changed since the last review; the others keep their findings. */
+        incremental: z.boolean().default(true),
+        /** Show large changed files as the changed code plus an outline of the rest, not whole. */
+        excerpts: z.boolean().default(true),
       })
       .prefault({}),
     summary: z
@@ -76,6 +80,17 @@ export const RepoConfigSchema = z
         max_tier: TierSchema.default('deep'),
         /** Extra globs treated as security-sensitive, which routes their changes to the deepest tier. */
         sensitive_paths: z.array(z.string()).default([]),
+      })
+      .prefault({}),
+    graph: z
+      .object({
+        /**
+         * Map the repository's code (definitions, imports, references) so reviews also see the code
+         * outside the pull request that uses what it changes.
+         */
+        enabled: z.boolean().default(true),
+        /** Most source files in the map; bigger repositories keep the shallowest paths. */
+        max_files: z.number().int().min(50).max(20_000).default(3000),
       })
       .prefault({}),
     merge: z

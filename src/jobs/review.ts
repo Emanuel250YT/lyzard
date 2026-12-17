@@ -3,14 +3,19 @@ import { type RepoConfig, createPathFilter, matchesBranch, routePreferences } fr
 import type { DashboardState, ReviewState, StoredFinding } from '@/dashboard/state';
 import { loadDashboard, saveDashboard } from '@/dashboard/store';
 import { type CheckRunAction, REVIEW_AGAIN_ACTION, completeCheckRun, startCheckRun } from '@/github/checks';
-import { getFileText, listPrFiles, looksBinary } from '@/github/files';
+import { loadCodeGraph } from '@/github/code-graph';
+import { changedSince, getFileText, listPrFiles, looksBinary } from '@/github/files';
 import { loadRepoContext } from '@/github/repo-context';
 import { resolveThreads } from '@/github/threads';
 import { type Octokit, type PullRequestInfo, fetchPullRequest } from '@/github/types';
-import { messagesFor } from '@/i18n/messages';
+import { SEVERITY_RANK, messagesFor } from '@/i18n/messages';
 import { describeLlmError } from '@/llm/client';
-import type { SourceFile } from '@/review/context';
-import { type ReviewInput, reviewQualityProblem, runReview } from '@/review/engine';
+import type { Logger } from '@/core/logger';
+import { parsePatch } from '@/diff/patch';
+import { type SourceFile, changeAnchors } from '@/review/context';
+import { type ReviewInput, reviewQualityProblem, runReview, verdictFor } from '@/review/engine';
+import { type IncrementalPlan, mergeChecks, mergeWalkthrough, planIncremental } from '@/review/incremental';
+import { relatedSection, relatedUsages } from '@/review/related';
 import { postInlineComments } from '@/review/inline';
 import { renderSummarySection, upsertSummarySection } from '@/review/summary';
 import { pruneActions } from '@/jobs/prune';
@@ -85,6 +90,65 @@ export function reviewSignals(files: SourceFile[], config: RepoConfig): TaskSign
   };
 }
 
+/**
+ * The code outside the pull request that uses what it changes, found through the code graph.
+ * Best effort: a graph that cannot be built only means a review without that section.
+ */
+async function relatedContext(
+  octokit: Octokit,
+  info: PullRequestInfo,
+  config: RepoConfig,
+  context: PrJobContext,
+  allFiles: SourceFile[],
+  sent: SourceFile[],
+  log: Logger,
+): Promise<string> {
+  if (!config.graph.enabled) return '';
+  try {
+    const keep = createPathFilter(config);
+    const overrides = new Map<string, string | null>();
+    for (const file of allFiles) {
+      if (file.status === 'removed') overrides.set(file.path, null);
+      else if (file.content !== null) overrides.set(file.path, file.content);
+    }
+    const loaded = await loadCodeGraph(octokit, info.ref, info.headSha, context.deps.symbols, {
+      maxFiles: config.graph.max_files,
+      ignore: (path) => !keep(path),
+      overrides,
+    });
+    if (!loaded) return '';
+    const changed = sent
+      .filter((file) => file.patch !== null && file.status !== 'removed')
+      .map((file) => ({ path: file.path, changedLines: changeAnchors(parsePatch(file.patch!)) }));
+    const usages = await relatedUsages(loaded.graph, changed, new Set(allFiles.map((file) => file.path)), loaded.read);
+    log.info({ graphFiles: loaded.graph.files.size, fetched: loaded.fetched, related: usages.length }, 'code graph');
+    return relatedSection(usages);
+  } catch (error) {
+    log.warn({ err: error }, 'could not build the code graph');
+    return '';
+  }
+}
+
+/** What an automatic review after a push can skip: files unchanged since the last good review. */
+async function incrementalPlan(
+  octokit: Octokit,
+  info: PullRequestInfo,
+  config: RepoConfig,
+  previous: ReviewState | null,
+  trigger: ReviewTrigger,
+  files: SourceFile[],
+): Promise<IncrementalPlan | null> {
+  if (trigger !== 'auto' || !config.review.incremental) return null;
+  if (!previous || previous.error || previous.sha === info.headSha || !previous.reviewedFiles) return null;
+  const changed = await changedSince(octokit, info.ref, previous.sha, info.headSha);
+  return changed === null ? null : planIncremental(files, changed, previous);
+}
+
+export function reviewedPaths(files: SourceFile[], omitted: string[]): string[] {
+  const skipped = new Set(omitted);
+  return files.filter((file) => !skipped.has(file.path)).map((file) => file.path);
+}
+
 function checkRunSummary(findings: StoredFinding[], m: ReturnType<typeof messagesFor>): string {
   if (findings.length === 0) return '';
   return findings.map((finding) => `- ${m.severity[finding.severity]} — ${finding.title} (\`${finding.path}:${finding.startLine}\`)`).join('\n');
@@ -135,8 +199,8 @@ export async function reviewPullRequest(context: PrJobContext, trigger: ReviewTr
   }
 
   try {
-    const files = await collectSourceFiles(octokit, info, config);
-    if (files.every((file) => file.patch === null)) {
+    const allFiles = await collectSourceFiles(octokit, info, config);
+    if (allFiles.every((file) => file.patch === null)) {
       handle.state.review = { ...blankReview(info.headSha), note: m.nothingToReview };
       handle.state.reviewingSha = null;
       await saveDashboard(dashboard, handle, render);
@@ -146,59 +210,111 @@ export async function reviewPullRequest(context: PrJobContext, trigger: ReviewTr
       return;
     }
 
-    const previousFindings = handle.state.review?.findings ?? [];
-    const input: ReviewInput = {
-      title: info.title,
-      description: info.body,
-      author: info.author,
-      baseRef: info.baseRef,
-      headRef: info.headRef,
-      headSha: info.headSha,
-      files,
-      rules: repoContext.rules,
-      docs: repoContext.docs,
-      checks: config.checks,
-      previousFindings,
-      language: config.language,
-      maxFindings: config.review.max_findings,
-      minSeverity: config.review.min_severity,
-      maxContextChars: config.review.max_context_chars,
-    };
-    const { result, usage } = await deps.router.run(
-      repositoryScope(context),
-      reviewSignals(files, config),
-      routePreferences(config, 'review'),
-      {
-        attempt: (choice) => runReview(deps.llm, input, choice),
-        usageOf: (review) => review.usage,
-        check: reviewQualityProblem,
-      },
-    );
+    const previousReview = handle.state.review;
+    const plan = await incrementalPlan(octokit, info, config, previousReview, trigger, allFiles);
+    const sinceShort = previousReview?.sha.slice(0, 7) ?? '';
+    let summary: string;
+    let walkthrough: Array<{ path: string; change: string }>;
+    let findings: StoredFinding[];
 
-    let findings = result.findings;
-    if (config.review.inline_comments) {
-      findings = await postInlineComments(octokit, info, findings, config.review.inline_min_severity, m, log);
+    if (plan && previousReview && plan.files.every((file) => file.patch === null)) {
+      // Nothing reviewable changed since the last review (a merge of the base branch, an empty
+      // commit): its findings stand, without a call to Claude.
+      const resolved = plan.previous.filter((finding) => finding.status === 'open');
+      await resolveThreads(
+        octokit,
+        pr,
+        resolved.filter((finding) => finding.inlineCommentId !== null).map((finding) => finding.inlineCommentId!),
+      ).catch((error: unknown) => log.warn({ err: error }, 'could not resolve fixed review threads'));
+      findings = plan.carried;
+      summary = previousReview.summary;
+      walkthrough = mergeWalkthrough(previousReview.walkthrough, [], plan.unchanged);
+      handle.state.review = {
+        ...previousReview,
+        sha: info.headSha,
+        at: new Date().toISOString(),
+        verdict: verdictFor(findings),
+        findings,
+        resolvedSinceLast: resolved.length,
+        usage: null,
+        error: null,
+        note: m.carriedForwardNote(sinceShort),
+        walkthrough,
+        reviewedFiles: allFiles.map((file) => file.path),
+      };
+      log.info({ carried: findings.length }, 'nothing reviewable changed since the last review');
+    } else {
+      const files = plan ? plan.files : allFiles;
+      const previousFindings = plan ? plan.previous : (previousReview?.findings ?? []);
+      const related = await relatedContext(octokit, info, config, context, allFiles, files, log);
+      const input: ReviewInput = {
+        title: info.title,
+        description: info.body,
+        author: info.author,
+        baseRef: info.baseRef,
+        headRef: info.headRef,
+        headSha: info.headSha,
+        files,
+        rules: repoContext.rules,
+        docs: repoContext.docs,
+        checks: config.checks,
+        previousFindings,
+        language: config.language,
+        maxFindings: config.review.max_findings,
+        minSeverity: config.review.min_severity,
+        maxContextChars: config.review.max_context_chars,
+        excerpts: config.review.excerpts,
+        related,
+        incremental:
+          plan && previousReview
+            ? { sinceSha: previousReview.sha, unchanged: plan.unchanged, previousSummary: previousReview.summary, previousChecks: previousReview.checks }
+            : null,
+      };
+      const { result, usage } = await deps.router.run(
+        repositoryScope(context),
+        reviewSignals(files, config),
+        routePreferences(config, 'review'),
+        {
+          attempt: (choice) => runReview(deps.llm, input, choice),
+          usageOf: (review) => review.usage,
+          check: reviewQualityProblem,
+        },
+      );
+
+      let fresh = result.findings;
+      if (config.review.inline_comments) {
+        fresh = await postInlineComments(octokit, info, fresh, config.review.inline_min_severity, m, log);
+      }
+
+      const resolvedCommentIds = previousFindings
+        .filter((finding) => result.resolvedIds.includes(finding.id) && finding.inlineCommentId !== null)
+        .map((finding) => finding.inlineCommentId!);
+      await resolveThreads(octokit, pr, resolvedCommentIds).catch((error: unknown) =>
+        log.warn({ err: error }, 'could not resolve fixed review threads'),
+      );
+
+      findings = [...fresh, ...(plan?.carried ?? [])].sort((a, b) => SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity]);
+      summary = result.summary;
+      walkthrough = plan ? mergeWalkthrough(previousReview?.walkthrough, result.walkthrough, plan.unchanged) : result.walkthrough;
+      handle.state.review = {
+        sha: info.headSha,
+        at: new Date().toISOString(),
+        verdict: verdictFor(findings),
+        summary,
+        findings,
+        resolvedSinceLast: result.resolvedIds.length,
+        checks: plan && previousReview ? mergeChecks(previousReview.checks, result.checks) : result.checks,
+        usage,
+        error: null,
+        note: plan ? m.incrementalNote(files.length, sinceShort) : null,
+        walkthrough,
+        reviewedFiles: [...(plan?.unchanged ?? []), ...reviewedPaths(files, result.omittedFiles)],
+      };
+      log.info(
+        { findings: fresh.length, carried: plan?.carried.length ?? 0, resolved: result.resolvedIds.length, incremental: plan !== null },
+        'review posted',
+      );
     }
-
-    const resolvedCommentIds = previousFindings
-      .filter((finding) => result.resolvedIds.includes(finding.id) && finding.inlineCommentId !== null)
-      .map((finding) => finding.inlineCommentId!);
-    await resolveThreads(octokit, pr, resolvedCommentIds).catch((error: unknown) =>
-      log.warn({ err: error }, 'could not resolve fixed review threads'),
-    );
-
-    handle.state.review = {
-      sha: info.headSha,
-      at: new Date().toISOString(),
-      verdict: result.verdict,
-      summary: result.summary,
-      findings,
-      resolvedSinceLast: result.resolvedIds.length,
-      checks: result.checks,
-      usage,
-      error: null,
-      note: null,
-    };
     handle.state.reviewingSha = null;
     handle.state.stateReset = false;
     pruneActions(handle.state);
@@ -207,7 +323,7 @@ export async function reviewPullRequest(context: PrJobContext, trigger: ReviewTr
     if (config.summary.enabled) {
       try {
         const { data: latest } = await octokit.rest.pulls.get({ owner: pr.owner, repo: pr.repo, pull_number: pr.number });
-        const body = upsertSummarySection(latest.body ?? '', renderSummarySection(result.summary, result.walkthrough, m));
+        const body = upsertSummarySection(latest.body ?? '', renderSummarySection(summary, walkthrough, m));
         if (body !== (latest.body ?? '')) {
           await octokit.rest.pulls.update({ owner: pr.owner, repo: pr.repo, pull_number: pr.number, body });
         }
@@ -224,11 +340,10 @@ export async function reviewPullRequest(context: PrJobContext, trigger: ReviewTr
         checkRunId,
         blocking.length > 0 ? 'failure' : 'success',
         blocking.length > 0 ? m.checkRunTitle.blocked(blocking.length) : m.checkRunTitle.passed,
-        checkRunSummary(blocking, m) || result.summary,
+        checkRunSummary(blocking, m) || summary,
         checkActions,
       );
     }
-    log.info({ findings: findings.length, resolved: result.resolvedIds.length }, 'review posted');
   } catch (error) {
     log.error({ err: error }, 'review failed');
     const detail = describeLlmError(error);

@@ -21,6 +21,12 @@ for features and setup.
 - `src/github/` — thin Octokit helpers (files, commits via the Git Data API, checks, threads).
 - `src/llm/` — Anthropic client (structured outputs + streaming + refusal fallback, model chosen per
   request), tiers and prices (`models.ts`), system prompts.
+- `src/graph/` — the code graph, with no native dependencies: multi-language parser (`parse.ts`),
+  graph with import resolution, PageRank, communities and repository map (`graph.ts`), focused excerpts
+  of changed files (`excerpt.ts`), the symbol cache by blob SHA (`cache.ts`) and a tarball reader
+  (`tar.ts`). `src/github/code-graph.ts` builds it from a commit.
+- `src/review/incremental.ts` and `src/review/related.ts` — what a review re-sends after a push, and
+  the code outside a pull request that uses what it changes.
 - `src/routing/` — model routing: pure rules (`router.ts`), task signals (`signals.ts`), escalation runner
   (`model-router.ts`) and the per-repository memory of escalations (`memory.ts`).
 - `src/ledger/` — the on-chain record of dashboard states: `StateLedger` interface, Stellar client,
@@ -43,5 +49,8 @@ for features and setup.
 - Never trust a dashboard state that did not pass `loadDashboard` (signature + on-chain digest), and
   record on the ledger before writing the comment (`saveDashboard`).
 - Claude calls from jobs go through `deps.router.run`, never with a hard-coded model.
+- Put what several requests share (rules, docs, a diff, the project tree) in the request's `context`,
+  which is cached, and what changes per request (task, question, files of one part) in `prompt`. Never
+  put anything that varies per request (a time, an id) into `context`.
 - Nothing from a repository (code, review text, repo names) goes on chain: only digests and counters.
 - Run `npm run check` (typecheck, lint, tests, build) before finishing a change.

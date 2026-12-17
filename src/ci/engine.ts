@@ -42,7 +42,8 @@ export interface CiInput {
   language: Language;
 }
 
-export function buildCiPrompt(input: CiInput): string {
+/** The pull request and its diff lead (cached across analyses of the same commit); the failures follow. */
+export function buildCiPrompt(input: CiInput): { context: string; prompt: string } {
   const failures = input.failures
     .map(
       (failure) =>
@@ -52,18 +53,23 @@ export function buildCiPrompt(input: CiInput): string {
   const extra = [...input.extraFiles]
     .map(([path, content]) => `<file path="${promptAttribute(path)}" note="mentioned in the logs, line-numbered">\n${defuseTags(numberLines(content))}\n</file>`)
     .join('\n\n');
-  return [
+  const context = [
+    `<pull_request>\n<title>${defuseTags(input.title)}</title>\n<description>\n${defuseTags(truncate(input.description || '(empty)', 4000))}\n</description>\n</pull_request>`,
+    input.diff.text,
+  ]
+    .filter((section) => section !== '')
+    .join('\n\n');
+  const prompt = [
     `<task>
 Diagnose the failed CI jobs of this pull request. Write all human-readable text in ${LANGUAGE_NAMES[input.language]}.
 Failure keys: ${input.failures.map((failure) => promptAttribute(failure.key)).join(', ')}
 </task>`,
-    `<pull_request>\n<title>${defuseTags(input.title)}</title>\n<description>\n${defuseTags(truncate(input.description || '(empty)', 4000))}\n</description>\n</pull_request>`,
     failures,
-    input.diff.text,
     extra,
   ]
     .filter((section) => section !== '')
     .join('\n\n');
+  return { context, prompt };
 }
 
 /** An edit as written by the model, with the escaping it saw (paths, defused tags) undone. */
@@ -132,7 +138,7 @@ export async function runCiAnalysis(llm: LlmClient, input: CiInput, choice: Mode
     model: choice.model,
     schema: CiOutputSchema,
     system: CI_SYSTEM_PROMPT,
-    prompt: buildCiPrompt(input),
+    ...buildCiPrompt(input),
     effort: choice.effort,
   });
   return { ...normalizeCi(data, input), usage };

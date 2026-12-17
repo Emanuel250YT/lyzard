@@ -22,6 +22,8 @@ export interface FooterInfo {
   /** How the model was picked, already translated; null when it was not routed. */
   route: string | null;
   input: string;
+  /** Input tokens read from the prompt cache, formatted; null when none. */
+  cached: string | null;
   output: string;
   costUsd: number;
 }
@@ -34,6 +36,8 @@ export interface Messages {
   reviewFailed: (detail: string) => string;
   ciFailed: (detail: string) => string;
   nothingToReview: string;
+  incrementalNote: (files: number, shortSha: string) => string;
+  carriedForwardNote: (shortSha: string) => string;
   severity: Record<Severity, string>;
   verdict: Record<Verdict, string>;
   ciCategory: Record<CiCategory, string>;
@@ -113,6 +117,9 @@ const en: Messages = {
   reviewFailed: (detail) => `⚠️ The review could not finish: ${detail}`,
   ciFailed: (detail) => `⚠️ The CI analysis could not finish: ${detail}`,
   nothingToReview: 'Nothing to review: every changed file is ignored or binary.',
+  incrementalNote: (files, sha) =>
+    `Incremental review: ${files} ${files === 1 ? 'file' : 'files'} changed since ${sha}; findings on the other files carry over.`,
+  carriedForwardNote: (sha) => `No file of this pull request changed since the review of ${sha}; its findings carry over.`,
   severity: { critical: '🔴 Critical', major: '🟠 Major', minor: '🟡 Minor', nit: '⚪ Nit' },
   verdict: {
     approve: '🟢 Looks good',
@@ -149,8 +156,8 @@ const en: Messages = {
   actionFailed: (reason) => `⚠️ Could not apply: ${reason}`,
   appliedFinding: (sha) => `✅ Fixed in ${sha}`,
   checkHeader: { name: 'Check', result: 'Result', details: 'Details' },
-  footer: ({ sha, model, route, input, output, costUsd }) =>
-    `Reviewed ${sha} with ${model}${route ? ` (${route})` : ''} · ${input} input / ${output} output tokens · ${formatUsd(costUsd, 'en')}`,
+  footer: ({ sha, model, route, input, cached, output, costUsd }) =>
+    `Reviewed ${sha} with ${model}${route ? ` (${route})` : ''} · ${input} input${cached ? ` (${cached} cached)` : ''} / ${output} output tokens · ${formatUsd(costUsd, 'en')}`,
   routeReason: {
     pinned: 'model set by the operator',
     'repo-config': 'set in .lyzard.yml',
@@ -245,6 +252,9 @@ const es: Messages = {
   reviewFailed: (detail) => `⚠️ La revisión no pudo terminar: ${detail}`,
   ciFailed: (detail) => `⚠️ El análisis de CI no pudo terminar: ${detail}`,
   nothingToReview: 'No hay nada para revisar: todos los archivos cambiados están ignorados o son binarios.',
+  incrementalNote: (files, sha) =>
+    `Revisión incremental: ${files === 1 ? '1 archivo cambió' : `${files} archivos cambiaron`} desde ${sha}; los hallazgos de los demás archivos se mantienen.`,
+  carriedForwardNote: (sha) => `Ningún archivo de este pull request cambió desde la revisión de ${sha}; sus hallazgos se mantienen.`,
   severity: { critical: '🔴 Crítico', major: '🟠 Importante', minor: '🟡 Menor', nit: '⚪ Detalle' },
   verdict: {
     approve: '🟢 Se ve bien',
@@ -281,8 +291,8 @@ const es: Messages = {
   actionFailed: (reason) => `⚠️ No se pudo aplicar: ${reason}`,
   appliedFinding: (sha) => `✅ Arreglado en ${sha}`,
   checkHeader: { name: 'Chequeo', result: 'Resultado', details: 'Detalle' },
-  footer: ({ sha, model, route, input, output, costUsd }) =>
-    `Revisado ${sha} con ${model}${route ? ` (${route})` : ''} · ${input} tokens de entrada / ${output} de salida · ${formatUsd(costUsd, 'es')}`,
+  footer: ({ sha, model, route, input, cached, output, costUsd }) =>
+    `Revisado ${sha} con ${model}${route ? ` (${route})` : ''} · ${input} tokens de entrada${cached ? ` (${cached} desde caché)` : ''} / ${output} de salida · ${formatUsd(costUsd, 'es')}`,
   routeReason: {
     pinned: 'modelo fijado por el operador',
     'repo-config': 'fijado en .lyzard.yml',

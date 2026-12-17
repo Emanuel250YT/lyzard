@@ -89,6 +89,7 @@ const input: ReviewInput = {
   maxFindings: config.review.max_findings,
   minSeverity: config.review.min_severity,
   maxContextChars: config.review.max_context_chars,
+  excerpts: config.review.excerpts,
 };
 const signals = reviewSignals(files, config);
 const preferences = routePreferences(config, 'review');

@@ -19,6 +19,12 @@ review:
   branches: [] # base branch globs to review; empty = all
   skip_label: lyzard-skip
   max_context_chars: 400000 # diff + files sent to Claude per review (cost cap)
+  incremental: true # after a push, send only the files changed since the last review; the rest keep their findings
+  excerpts: true # show big changed files as the changed code + an outline of the rest, not whole
+
+graph: # map of the repository's code (definitions, imports, references), built without extra services
+  enabled: true # reviews also see the code outside the PR that uses what it changes; project reviews rank and group files by it
+  max_files: 3000 # most source files in the map
 
 summary:
   enabled: true # add a summary + walkthrough section to the PR description

@@ -54,3 +54,34 @@ export async function listDirectory(octokit: Octokit, repo: RepoRef, path: strin
 export function looksBinary(text: string): boolean {
   return text.slice(0, 8000).includes('\u0000');
 }
+
+/** Most files GitHub lists in one compare; a compare this big is treated as unknown. */
+const MAX_COMPARE_FILES = 300;
+
+/**
+ * Paths changed between two commits when `head` simply builds on `base` (old and new names of
+ * renames). Null when it does not (a rebase or force-push) or the compare is too big to list whole.
+ */
+export async function changedSince(octokit: Octokit, repo: RepoRef, base: string, head: string): Promise<Set<string> | null> {
+  try {
+    const { data } = await octokit.rest.repos.compareCommitsWithBasehead({
+      owner: repo.owner,
+      repo: repo.repo,
+      basehead: `${base}...${head}`,
+      per_page: 1,
+    });
+    if (data.status === 'identical') return new Set();
+    if (data.status !== 'ahead') return null;
+    const files = data.files ?? [];
+    if (files.length >= MAX_COMPARE_FILES) return null;
+    const paths = new Set<string>();
+    for (const file of files) {
+      paths.add(file.filename);
+      if (file.previous_filename) paths.add(file.previous_filename);
+    }
+    return paths;
+  } catch (error) {
+    if (isStatus(error, 404)) return null;
+    throw error;
+  }
+}

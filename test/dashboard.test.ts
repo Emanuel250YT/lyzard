@@ -82,6 +82,10 @@ describe('renderDashboardBody', () => {
     expect(body).toContain('| Changelog | ❌ Fail |');
     expect(body).toContain('`@lyzard review`');
     expect(body).toContain('12.3k input / 2.1k output tokens');
+
+    const cached = stateWithReview([]);
+    cached.review!.usage!.cacheReadTokens = 9_800;
+    expect(renderDashboardBody(cached, options)).toContain('12.3k input (9.8k cached) / 2.1k output tokens');
   });
 
   it('shows action progress instead of the checkbox', () => {

@@ -12,6 +12,7 @@ import { JobQueue } from '@/core/queue';
 import { StellarStateLedger } from '@/ledger/stellar';
 import { ensureReviewLabels } from '@/jobs/request';
 import { createLlmClient } from '@/llm/client';
+import { SymbolCache } from '@/graph/cache';
 import { ProjectStore } from '@/project/store';
 import { RoutingMemory } from '@/routing/memory';
 import { ModelRouter } from '@/routing/model-router';
@@ -67,6 +68,7 @@ const deps: AppDeps = {
   mention: `@${appSlug}`,
   mentionNames: [...new Set([appSlug, 'lyzard'])],
   stateSecret: env.stateSecret,
+  symbols: new SymbolCache(join(env.LYZARD_DATA_DIR, 'graph')),
 };
 
 registerHandlers(app, deps);

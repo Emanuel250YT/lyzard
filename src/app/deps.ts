@@ -4,6 +4,7 @@ import type { DashboardContext } from '@/dashboard/store';
 import type { RenderOptions } from '@/dashboard/render';
 import type { RepoConfig } from '@/config/repo-config';
 import type { Octokit, PrRef } from '@/github/types';
+import type { SymbolCache } from '@/graph/cache';
 import type { StateLedger } from '@/ledger/types';
 import type { LlmClient } from '@/llm/client';
 import type { ModelRouter } from '@/routing/model-router';
@@ -25,6 +26,8 @@ export interface AppDeps {
   /** Names people can use to address the bot (without "@"). */
   mentionNames: string[];
   stateSecret: string;
+  /** Parsed source files by blob SHA, for the code graph. */
+  symbols: SymbolCache;
 }
 
 export interface PrJobContext {
