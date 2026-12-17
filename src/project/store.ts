@@ -33,12 +33,19 @@ export interface ProjectReport {
 
 /** Reports kept per repository; older ones are deleted. */
 const KEEP_PER_REPO = 30;
-const ID_PATTERN = /^\d{14}-[0-9a-f]{6}$/;
+const ID_PATTERN = /^\d{17}-[0-9a-f]{6}$/;
 
 const safeSegment = (text: string): string => text.toLowerCase().replace(/[^a-z0-9._-]/g, '_');
 
+let lastStamp = 0;
+
+/**
+ * Ids sort in creation order: a millisecond timestamp (bumped when two reports start in the same
+ * millisecond) and a random suffix that keeps them unguessable.
+ */
 function newId(now: Date): string {
-  const stamp = now.toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  lastStamp = Math.max(now.getTime(), lastStamp + 1);
+  const stamp = new Date(lastStamp).toISOString().replace(/[-:T.Z]/g, '');
   return `${stamp}-${randomBytes(3).toString('hex')}`;
 }
 
