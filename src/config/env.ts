@@ -40,6 +40,12 @@ const ServerEnvSchema = LlmEnvSchema.extend({
   STELLAR_CONTRACT_ID: optionalString,
   STELLAR_WRITER_SECRET: optionalString,
   PORT: z.coerce.number().int().positive().default(3710),
+  /** Public HTTPS address of this server, e.g. https://lyzard.example.com. Enables the web app. */
+  LYZARD_PUBLIC_URL: optionalString,
+  /** Client secret of the GitHub App, for "Sign in with GitHub" in the web app. */
+  GITHUB_CLIENT_SECRET: optionalString,
+  /** Encrypts web sessions; defaults to a key derived from LYZARD_STATE_SECRET. */
+  LYZARD_WEB_SECRET: optionalString,
 });
 
 export interface LlmEnv extends z.infer<typeof LlmEnvSchema> {

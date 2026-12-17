@@ -153,6 +153,11 @@ const en: Messages = {
     'chat-question-large': 'auto: question on a large diff',
     'chat-change': 'auto: change request',
     'chat-change-sensitive': 'auto: change to sensitive code',
+    'project-small': 'auto: small project',
+    'project-review': 'auto: large or sensitive project',
+    'project-part': 'auto: one part of the project',
+    'project-part-sensitive': 'auto: sensitive part of the project',
+    'project-synthesis': 'auto: final report',
   },
   routeAdjustment: {
     learned: 'raised after earlier retries',
@@ -262,6 +267,11 @@ const es: Messages = {
     'chat-question-large': 'automático: pregunta sobre un diff grande',
     'chat-change': 'automático: pedido de cambio',
     'chat-change-sensitive': 'automático: cambio en código sensible',
+    'project-small': 'automático: proyecto chico',
+    'project-review': 'automático: proyecto grande o sensible',
+    'project-part': 'automático: una parte del proyecto',
+    'project-part-sensitive': 'automático: parte sensible del proyecto',
+    'project-synthesis': 'automático: informe final',
   },
   routeAdjustment: {
     learned: 'subido por reintentos anteriores',

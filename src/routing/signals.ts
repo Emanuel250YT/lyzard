@@ -69,6 +69,11 @@ const NON_CODE_GLOBS = [
 ];
 
 const isNonCode = picomatch(NON_CODE_GLOBS, { dot: true, nocase: true });
+
+/** True for code and configuration; false for docs, images, licenses and similar files. */
+export function isCodePath(path: string): boolean {
+  return !isNonCode(path);
+}
 const inSensitiveArea = picomatch(SENSITIVE_GLOBS, { dot: true, nocase: true });
 
 function pathWords(path: string): string[] {
