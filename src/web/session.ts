@@ -109,9 +109,17 @@ export function clearCookie(name: string, secure: boolean): string {
   return serializeCookie(name, '', { maxAge: 0, secure });
 }
 
+function hasUnsafeChars(text: string): boolean {
+  for (const char of text) {
+    const code = char.charCodeAt(0);
+    if (char === '\\' || code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 /** Only local paths: `//evil.example` and `/\evil.example` would leave the site. */
 export function safeReturnTo(path: string | null | undefined): string {
-  if (!path || path.length > 300 || !path.startsWith('/') || /[\\\x00-\x1f\x7f]/.test(path)) return '/';
+  if (!path || path.length > 300 || !path.startsWith('/') || hasUnsafeChars(path)) return '/';
   const resolved = new URL(path, 'http://lyzard.invalid');
   if (resolved.origin !== 'http://lyzard.invalid') return '/';
   return `${resolved.pathname}${resolved.search}${resolved.hash}`;
