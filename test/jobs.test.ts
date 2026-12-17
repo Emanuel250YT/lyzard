@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { type PrJobContext, dashboardContext } from '@/app/deps';
-import { extractState, extractStateToken } from '@/dashboard/state';
+import { encodeState, extractState, extractStateToken, stateMarker } from '@/dashboard/state';
 import { loadDashboard } from '@/dashboard/store';
 import { MemoryStateLedger } from '@/ledger/memory';
-import { ledgerKey, stateDigest } from '@/ledger/types';
+import { ledgerEntryFor, ledgerKey, stateDigest } from '@/ledger/types';
 import { runDashboardActions } from '@/jobs/actions';
 import { handleMention } from '@/jobs/mention';
 import { REVIEW_LABEL, ensureReviewLabel, requestManualReview } from '@/jobs/request';
@@ -320,6 +320,35 @@ describe('state ledger', () => {
 
     expect(handle.state.review).toBeNull();
     expect(handle.state.stateReset).toBe(true);
+  });
+
+  it('keeps a state signed before states carried their pull request when the ledger vouches for it', async () => {
+    const ledger = new MemoryStateLedger();
+    const { env, context } = withLedger(ledger);
+    await reviewPullRequest(context, 'auto');
+    const legacy = extractState(env.comments[0]!.body, 'test-secret')!;
+    delete legacy.pr;
+    const token = encodeState(legacy, 'test-secret');
+    await ledger.write(ledgerKey(context.pr, 'test-secret'), ledgerEntryFor(legacy, token, HEAD));
+    env.comments[0]!.body = `<!-- lyzard:dashboard -->\n\n${stateMarker(token)}`;
+
+    const handle = await loadDashboard(dashboardContext(context));
+
+    expect(handle.state.review).not.toBeNull();
+    expect(handle.state.stateReset).toBe(false);
+  });
+
+  it('without a ledger, starts over quietly from a state signed before states carried their pull request', async () => {
+    const { env, context } = withLedger(null);
+    await reviewPullRequest(context, 'auto');
+    const legacy = extractState(env.comments[0]!.body, 'test-secret')!;
+    delete legacy.pr;
+    env.comments[0]!.body = `<!-- lyzard:dashboard -->\n\n${stateMarker(encodeState(legacy, 'test-secret'))}`;
+
+    const handle = await loadDashboard(dashboardContext(context));
+
+    expect(handle.state.review).toBeNull();
+    expect(handle.state.stateReset).toBe(false);
   });
 
   it('only treats a bot comment that starts with the marker as the dashboard', async () => {

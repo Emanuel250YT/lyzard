@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { RepoConfig } from '@/config/repo-config';
-import { defuseTags, promptAttribute } from '@/core/text';
+import { defuseTags, promptAttribute, restoreTags } from '@/core/text';
 import type { CheckResult, StoredFinding } from '@/dashboard/state';
 import { isRangeCommentable } from '@/diff/patch';
 import type { ContextDoc } from '@/github/repo-context';
@@ -60,12 +60,15 @@ export function buildReviewPrompt(input: ReviewInput, context: PreparedContext):
     previous.length === 0
       ? ''
       : `<previous_findings>\n${previous
-          .map((finding) => `- id=${finding.id} ${finding.severity} ${finding.path}:${finding.startLine}-${finding.endLine} ${finding.title}`)
+          .map(
+            (finding) =>
+              `- id=${finding.id} ${finding.severity} ${promptAttribute(finding.path)}:${finding.startLine}-${finding.endLine} ${defuseTags(finding.title)}`,
+          )
           .join('\n')}\n</previous_findings>`;
 
   return [
     `<task>
-Review this pull request (${defuseTags(input.headRef)} → ${defuseTags(input.baseRef)}). Report at most ${input.maxFindings} findings, only with severity ${input.minSeverity} or higher, most severe first.
+Review this pull request (${promptAttribute(input.headRef)} → ${promptAttribute(input.baseRef)}). Report at most ${input.maxFindings} findings, only with severity ${input.minSeverity} or higher, most severe first.
 Write all human-readable text in ${LANGUAGE_NAMES[input.language]}.
 </task>`,
     docsSection('repository_rules', input.rules),
@@ -139,8 +142,9 @@ export function normalizeReview(
     let fix: StoredFinding['fix'] = null;
     if (raw.fix && raw.fix.replacement.length <= MAX_FIX_CHARS) {
       const original = originalLines(context, raw.path, startLine, endLine);
-      if (original !== null && original !== raw.fix.replacement) {
-        fix = { original, replacement: raw.fix.replacement, description: raw.fix.description };
+      const replacement = restoreTags(raw.fix.replacement);
+      if (original !== null && original !== replacement) {
+        fix = { original, replacement, description: raw.fix.description };
       }
     }
 

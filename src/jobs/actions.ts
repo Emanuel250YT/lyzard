@@ -1,4 +1,5 @@
 import { type PrJobContext, dashboardContext, renderOptions } from '@/app/deps';
+import { redactSecrets } from '@/core/text';
 import { parseActionId } from '@/dashboard/actions';
 import type { StoredFinding } from '@/dashboard/state';
 import { loadDashboard, saveDashboard } from '@/dashboard/store';
@@ -11,7 +12,7 @@ import { applyCiGroupFix } from '@/jobs/ci';
 function commitMessage(findings: StoredFinding[], requestedBy: string): string {
   const subject = findings.length === 1 ? `Fix: ${findings[0]!.title}` : `Apply ${findings.length} fixes suggested by Lyzard`;
   const body = findings.length === 1 ? '' : `\n${findings.map((finding) => `- ${finding.title}`).join('\n')}\n`;
-  return `${subject.slice(0, 72)}\n${body}\nSuggested by Lyzard, applied at the request of ${requestedBy}.`;
+  return redactSecrets(`${subject.slice(0, 72)}\n${body}\nSuggested by Lyzard, applied at the request of ${requestedBy}.`);
 }
 
 /** Runs the checkbox actions a collaborator ticked in the dashboard comment. */

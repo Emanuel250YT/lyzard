@@ -1,4 +1,4 @@
-import { fence, sanitizeModelText } from '@/core/text';
+import { fence, redactSecrets, sanitizeModelText } from '@/core/text';
 import type { StoredFinding } from '@/dashboard/state';
 import type { Octokit, PullRequestInfo } from '@/github/types';
 import { type Messages, type Severity, atLeast } from '@/i18n/messages';
@@ -8,7 +8,7 @@ const FINDING_MARKER = /<!-- lyzard:finding:([a-f0-9]+) -->/;
 
 export function renderInlineComment(finding: StoredFinding, m: Messages): string {
   const parts = [`**${m.severity[finding.severity]} · ${sanitizeModelText(finding.title)}**`, '', sanitizeModelText(finding.explanation)];
-  if (finding.fix) parts.push('', fence(finding.fix.replacement, 'suggestion'));
+  if (finding.fix) parts.push('', fence(redactSecrets(finding.fix.replacement), 'suggestion'));
   parts.push('', `<sub>🦎 Lyzard</sub>`, `<!-- lyzard:finding:${finding.id} -->`);
   return parts.join('\n');
 }

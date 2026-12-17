@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { EditSchema, validateEdits } from '@/ci/engine';
+import { EditSchema, restoreEdit, validateEdits } from '@/ci/engine';
 import { defuseTags, numberLines, promptAttribute, truncate } from '@/core/text';
 import type { StoredFinding } from '@/dashboard/state';
 import type { SearchReplaceEdit } from '@/diff/edits';
@@ -60,7 +60,7 @@ ${input.canCommit ? 'You may return edits; they will be pushed as a commit to th
     `<pull_request>\n<title>${defuseTags(input.title)}</title>\n<description>\n${defuseTags(truncate(input.description || '(empty)', 4000))}\n</description>\n</pull_request>`,
     findings.length === 0
       ? ''
-      : `<open_review_findings>\n${findings.map((finding) => `- ${finding.severity} ${finding.path}:${finding.startLine} ${finding.title}`).join('\n')}\n</open_review_findings>`,
+      : `<open_review_findings>\n${findings.map((finding) => `- ${finding.severity} ${promptAttribute(finding.path)}:${finding.startLine} ${defuseTags(finding.title)}`).join('\n')}\n</open_review_findings>`,
     thread,
     input.diff.text,
     extra,
@@ -80,10 +80,11 @@ export async function runChat(llm: LlmClient, input: ChatInput, choice: ModelCho
     effort: choice.effort,
   });
   const files = new Map([...input.diff.contents, ...input.extraFiles]);
-  const editsValid = data.edits.length === 0 || validateEdits(data.edits, files);
+  const proposed = data.edits.map(restoreEdit);
+  const editsValid = proposed.length === 0 || validateEdits(proposed, files);
   return {
     reply: data.reply,
-    edits: editsValid ? data.edits : [],
+    edits: editsValid ? proposed : [],
     commitMessage: data.commit_message,
     editsValid,
     usage,

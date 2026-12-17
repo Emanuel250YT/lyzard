@@ -70,7 +70,13 @@ export async function loadDashboard(context: DashboardContext): Promise<Dashboar
   const token = extractStateToken(comment.body ?? '');
   let state = token ? decodeState(token, context.secret) : null;
   let rejected = token !== null && state === null;
-  if (state && (state.pr === undefined ? context.ledger === null : state.pr !== statePrKey(context.pr))) {
+  if (state && state.pr === undefined && !context.ledger) {
+    // Signed by a version that did not bind states to their pull request. With a ledger, the
+    // per-PR on-chain digest below binds it; without one it could have been copied, so start over
+    // quietly (this is an upgrade, not tampering).
+    context.logger.info({ pr: statePrKey(context.pr) }, 'dashboard state from an older version; starting over');
+    state = null;
+  } else if (state && state.pr !== undefined && state.pr !== statePrKey(context.pr)) {
     state = null;
     rejected = true;
   }

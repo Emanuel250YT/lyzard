@@ -18,7 +18,10 @@ export function redactSecrets(text: string): string {
 }
 
 /** Tags Lyzard uses to fence data in prompts. */
-const PROMPT_TAG = /<(\/?)(task|file|doc|diff|diff_hunk|changed_files|omitted_files|pull_request|title|author|description|request|thread|comment|ci_failure|custom_checks|check|previous_findings|open_review_findings|repository|repository_tree|repository_rules|repository_docs|part|part_notes|candidate_findings)(?=[\s>/])/gi;
+const PROMPT_TAGS =
+  'task|file|doc|diff|diff_hunk|changed_files|omitted_files|pull_request|title|author|description|request|thread|comment|ci_failure|custom_checks|check|previous_findings|open_review_findings|repository|repository_tree|repository_rules|repository_docs|part|part_notes|candidate_findings';
+const PROMPT_TAG = new RegExp(`<(\\/?)(${PROMPT_TAGS})(?=[\\s>/])`, 'gi');
+const DEFUSED_TAG = new RegExp(`‹(\\/?)(${PROMPT_TAGS})(?=[\\s>/])`, 'gi');
 
 /**
  * Defuses Lyzard's own prompt tags inside untrusted data, so code or a PR description that contains
@@ -26,6 +29,14 @@ const PROMPT_TAG = /<(\/?)(task|file|doc|diff|diff_hunk|changed_files|omitted_fi
  */
 export function defuseTags(text: string): string {
   return text.replace(PROMPT_TAG, '‹$1$2');
+}
+
+/**
+ * Undoes `defuseTags` in code the model writes back (edits, suggested fixes): the model saw
+ * `‹title>` where the file has `<title>`, and its edits must match the real file.
+ */
+export function restoreTags(text: string): string {
+  return text.replace(DEFUSED_TAG, '<$1$2');
 }
 
 /** A value placed inside a prompt tag attribute (`path="..."`): no quotes, brackets or line breaks. */

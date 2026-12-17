@@ -2,7 +2,7 @@ import { type PrJobContext, dashboardContext, renderOptions, repositoryScope } f
 import { type ChatInput, type ChatThread, runChat } from '@/chat/engine';
 import { type Command, parseCommand } from '@/chat/commands';
 import { routePreferences } from '@/config/repo-config';
-import { fence, sanitizeModelText, truncate } from '@/core/text';
+import { fence, redactSecrets, sanitizeModelText, truncate } from '@/core/text';
 import type { SearchReplaceEdit } from '@/diff/edits';
 import { loadDashboard, saveDashboard } from '@/dashboard/store';
 import { editsToChanges } from '@/fixes/changes';
@@ -39,7 +39,7 @@ function editsAsMarkdown(edits: SearchReplaceEdit[]): string {
     .map((edit) => {
       const removed = edit.find === '' ? [] : edit.find.split('\n').map((line) => `-${line}`);
       const added = edit.replace.split('\n').map((line) => `+${line}`);
-      return `\`${edit.path}\`\n\n${fence([...removed, ...added].join('\n'), 'diff')}`;
+      return `\`${edit.path}\`\n\n${fence(redactSecrets([...removed, ...added].join('\n')), 'diff')}`;
     })
     .join('\n\n');
 }
@@ -149,7 +149,7 @@ async function answer(context: PrJobContext, mention: Mention, info: PullRequest
         pr,
         info.headRef,
         editsToChanges(result.edits),
-        `${(result.commitMessage ?? 'Apply change requested in review').slice(0, 72)}\n\nRequested by ${mention.author}, applied by Lyzard.`,
+        `${redactSecrets(result.commitMessage ?? 'Apply change requested in review').slice(0, 72)}\n\nRequested by ${mention.author}, applied by Lyzard.`,
       );
       parts.push(m.replies.committed(commit.sha.slice(0, 7), commit.url));
     } catch (error) {

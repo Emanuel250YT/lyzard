@@ -1,6 +1,6 @@
 import { actionId, checkbox } from '@/dashboard/actions';
 import type { CiGroupState, DashboardState, StoredFinding } from '@/dashboard/state';
-import { escapeTableCell, fence, formatTokens, sanitizeModelText, shortSha } from '@/core/text';
+import { escapeTableCell, fence, formatTokens, redactSecrets, sanitizeModelText, shortSha } from '@/core/text';
 import { type Language, type Messages, SEVERITY_RANK, messagesFor } from '@/i18n/messages';
 import type { Usage } from '@/llm/client';
 
@@ -64,7 +64,7 @@ function renderFinding(finding: StoredFinding, state: DashboardState, m: Message
   if (finding.status === 'applied' && finding.appliedSha) {
     parts.push('', m.appliedFinding(shortSha(finding.appliedSha)));
   } else if (finding.fix) {
-    const body = [sanitizeModelText(finding.fix.description), '', fence(fixDiff(finding.fix.original, finding.fix.replacement), 'diff')]
+    const body = [sanitizeModelText(finding.fix.description), '', fence(redactSecrets(fixDiff(finding.fix.original, finding.fix.replacement)), 'diff')]
       .filter((part) => part !== '')
       .join('\n\n');
     parts.push('', details(m.showFix, body), '', actionLine(state, actionId({ kind: 'fix', findingId: finding.id }), m.actionApplyFix, m));
@@ -81,7 +81,7 @@ function renderCiGroup(group: CiGroupState, state: DashboardState, m: Messages):
     `**${m.rootCause}:** ${sanitizeModelText(group.rootCause)}`,
   ];
   if (group.evidence.trim() !== '') {
-    parts.push('', details(m.evidence, fence(group.evidence, 'text')));
+    parts.push('', details(m.evidence, fence(redactSecrets(group.evidence), 'text')));
   }
   if (group.suggestedFix.trim() !== '') parts.push('', `**${m.suggestedFix}:** ${sanitizeModelText(group.suggestedFix)}`);
   const actions: string[] = [];

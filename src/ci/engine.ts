@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { CiFailure } from '@/ci/collect';
-import { defuseTags, numberLines, promptAttribute, truncate } from '@/core/text';
+import { defuseTags, numberLines, promptAttribute, restoreTags, truncate } from '@/core/text';
 import type { CiGroupState } from '@/dashboard/state';
 import { type SearchReplaceEdit, applySearchReplace } from '@/diff/edits';
 import { LANGUAGE_NAMES, type Language } from '@/i18n/messages';
@@ -55,7 +55,7 @@ export function buildCiPrompt(input: CiInput): string {
   return [
     `<task>
 Diagnose the failed CI jobs of this pull request. Write all human-readable text in ${LANGUAGE_NAMES[input.language]}.
-Failure keys: ${input.failures.map((failure) => defuseTags(failure.key)).join(', ')}
+Failure keys: ${input.failures.map((failure) => promptAttribute(failure.key)).join(', ')}
 </task>`,
     `<pull_request>\n<title>${defuseTags(input.title)}</title>\n<description>\n${defuseTags(truncate(input.description || '(empty)', 4000))}\n</description>\n</pull_request>`,
     failures,
@@ -64,6 +64,11 @@ Failure keys: ${input.failures.map((failure) => defuseTags(failure.key)).join(',
   ]
     .filter((section) => section !== '')
     .join('\n\n');
+}
+
+/** An edit as written by the model, with the prompt tags it saw defused turned back into real code. */
+export function restoreEdit(edit: SearchReplaceEdit): SearchReplaceEdit {
+  return { ...edit, find: restoreTags(edit.find), replace: restoreTags(edit.replace) };
 }
 
 /** Dry-runs every edit against the files Claude saw; a group with any invalid edit gets none. */
@@ -98,7 +103,8 @@ export function normalizeCi(output: CiOutput, input: CiInput): Omit<CiAnalysis, 
     if (keys.length === 0) continue;
     keys.forEach((key) => seen.add(key));
     const failures = keys.map((key) => byKey.get(key)!);
-    const edits = group.category === 'code' && validateEdits(group.edits, files) ? group.edits : [];
+    const proposed = group.edits.map(restoreEdit);
+    const edits = group.category === 'code' && validateEdits(proposed, files) ? proposed : [];
     if (group.category === 'code' && group.edits.length > 0 && edits.length === 0) invalidFixes += 1;
     groups.push({
       id: createHash('sha1').update([...keys].sort().join(',')).digest('hex').slice(0, 8),
