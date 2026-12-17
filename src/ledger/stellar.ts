@@ -144,6 +144,14 @@ export class StellarStateLedger implements StateLedger {
     return `https://stellar.expert/explorer/${EXPLORER_NETWORK[this.network]}/tx/${hash}`;
   }
 
+  get contractId(): string {
+    return this.options.contractId;
+  }
+
+  contractUrl(): string {
+    return `https://stellar.expert/explorer/${EXPLORER_NETWORK[this.network]}/contract/${this.options.contractId}`;
+  }
+
   private async submit(key: Buffer, entry: LedgerEntry): Promise<LedgerReceipt> {
     const account = await this.server.getAccount(this.writer.publicKey());
     const transaction = new TransactionBuilder(account, { fee: INCLUSION_FEE, networkPassphrase: this.passphrase })

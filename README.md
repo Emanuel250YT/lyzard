@@ -130,7 +130,8 @@ every key. Lyzard never reads its configuration from the pull request itself.
   A result that comes back malformed, cut off, refused, or that fails a task check (review findings
   pointing outside the diff, CI or chat edits that do not apply) is retried one tier up. Escalations are
   remembered per repository and task: three within the last ten runs make that repository start one tier
-  higher for 14 days. The dashboard footer shows the model, why it was picked, and the estimated cost.
+  higher for 14 days. The dashboard footer shows the model, why it was picked, and the estimated cost,
+  plus the Stellar transaction that recorded the state and the contract's address, linked to the explorer.
 - **Job queue.** Webhooks are answered immediately and work runs in an in-process queue: one PR at a
   time per PR, several PRs in parallel, and a burst of pushes collapses into one review of the latest
   commit. CI analysis waits 30 seconds so sibling workflows are analyzed together.

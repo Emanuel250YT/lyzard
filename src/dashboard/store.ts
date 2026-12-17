@@ -19,8 +19,23 @@ const MAX_COMMENT_LENGTH = 65_000;
 const ANCHOR_PLACEHOLDER: AnchorInfo = {
   network: 'mainnet',
   seq: 999_999_999_999,
+  txHash: 'f'.repeat(64),
   txUrl: `https://stellar.expert/explorer/public/tx/${'f'.repeat(64)}`,
+  contractId: `C${'A'.repeat(55)}`,
+  contractUrl: `https://stellar.expert/explorer/public/contract/C${'A'.repeat(55)}`,
 };
+
+/** Where a state is recorded, for the footer: the contract always, the transaction after a write. */
+function anchorInfo(ledger: StateLedger, seq: number, txHash: string | null): AnchorInfo {
+  return {
+    network: ledger.network,
+    seq,
+    txHash,
+    txUrl: txHash ? ledger.txUrl(txHash) : null,
+    contractId: ledger.contractId,
+    contractUrl: ledger.contractUrl(),
+  };
+}
 
 export interface DashboardHandle {
   state: DashboardState;
@@ -64,7 +79,7 @@ export async function loadDashboard(context: DashboardContext): Promise<Dashboar
   );
   const comment = index === -1 ? undefined : comments[index];
   const record = context.ledger ? await context.ledger.read(ledgerKey(context.pr, context.secret)) : null;
-  const anchor = record && context.ledger ? { network: context.ledger.network, seq: record.seq, txUrl: null } : null;
+  const anchor = record && context.ledger ? anchorInfo(context.ledger, record.seq, null) : null;
   if (!comment) return { state: emptyState(), commentId: null, commentsAfter: 0, anchor };
 
   const token = extractStateToken(comment.body ?? '');
@@ -160,11 +175,7 @@ export async function saveDashboard(
       ledgerKey(context.pr, context.secret),
       ledgerEntryFor(prepared.state, prepared.token, options.headSha ?? ''),
     );
-    handle.anchor = {
-      network: context.ledger.network,
-      seq: receipt.seq,
-      txUrl: receipt.txHash ? context.ledger.txUrl(receipt.txHash) : null,
-    };
+    handle.anchor = anchorInfo(context.ledger, receipt.seq, receipt.txHash);
   }
   const body = composeDashboard(prepared, { ...options, anchor: handle.anchor });
   const { octokit, pr } = context;

@@ -156,3 +156,38 @@ describe('untrusted text', () => {
     expect(promptAttribute('a"b<c>\nd')).toBe('a&quot;b&lt;c&gt; d');
   });
 });
+
+describe('Stellar record in the footer', () => {
+  it('shows the transaction hash and the contract address, linked to the explorer', () => {
+    const txHash = 'ab'.repeat(32);
+    const contractId = `C${'D'.repeat(55)}`;
+    const body = renderDashboardBody(emptyState(), {
+      language: 'en',
+      mention: '@lyzard',
+      headSha: 'c'.repeat(40),
+      anchor: {
+        network: 'testnet',
+        seq: 4,
+        txHash,
+        txUrl: `https://stellar.expert/explorer/testnet/tx/${txHash}`,
+        contractId,
+        contractUrl: `https://stellar.expert/explorer/testnet/contract/${contractId}`,
+      },
+    });
+    expect(body).toContain('🔗 State #4 recorded on Stellar testnet');
+    expect(body).toContain(`Transaction: [\`${txHash}\`](https://stellar.expert/explorer/testnet/tx/${txHash})`);
+    expect(body).toContain(`Contract: [\`${contractId}\`](https://stellar.expert/explorer/testnet/contract/${contractId})`);
+  });
+
+  it('shows only the contract when the state was read, not written', () => {
+    const contractId = `C${'D'.repeat(55)}`;
+    const body = renderDashboardBody(emptyState(), {
+      language: 'es',
+      mention: '@lyzard',
+      headSha: null,
+      anchor: { network: 'testnet', seq: 4, txHash: null, txUrl: null, contractId, contractUrl: null },
+    });
+    expect(body).toContain('🔗 Estado #4 registrado en Stellar testnet<br>Contrato: `' + contractId + '`');
+    expect(body).not.toContain('Transacción');
+  });
+});
