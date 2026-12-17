@@ -70,7 +70,7 @@ export async function loadDashboard(context: DashboardContext): Promise<Dashboar
   const token = extractStateToken(comment.body ?? '');
   let state = token ? decodeState(token, context.secret) : null;
   let rejected = token !== null && state === null;
-  if (state && state.pr !== statePrKey(context.pr)) {
+  if (state && (state.pr === undefined ? context.ledger === null : state.pr !== statePrKey(context.pr))) {
     state = null;
     rejected = true;
   }

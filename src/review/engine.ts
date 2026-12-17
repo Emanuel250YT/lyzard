@@ -65,7 +65,7 @@ export function buildReviewPrompt(input: ReviewInput, context: PreparedContext):
 
   return [
     `<task>
-Review this pull request (${input.headRef} → ${input.baseRef}). Report at most ${input.maxFindings} findings, only with severity ${input.minSeverity} or higher, most severe first.
+Review this pull request (${defuseTags(input.headRef)} → ${defuseTags(input.baseRef)}). Report at most ${input.maxFindings} findings, only with severity ${input.minSeverity} or higher, most severe first.
 Write all human-readable text in ${LANGUAGE_NAMES[input.language]}.
 </task>`,
     docsSection('repository_rules', input.rules),

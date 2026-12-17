@@ -55,7 +55,7 @@ export function buildCiPrompt(input: CiInput): string {
   return [
     `<task>
 Diagnose the failed CI jobs of this pull request. Write all human-readable text in ${LANGUAGE_NAMES[input.language]}.
-Failure keys: ${input.failures.map((failure) => failure.key).join(', ')}
+Failure keys: ${input.failures.map((failure) => defuseTags(failure.key)).join(', ')}
 </task>`,
     `<pull_request>\n<title>${defuseTags(input.title)}</title>\n<description>\n${defuseTags(truncate(input.description || '(empty)', 4000))}\n</description>\n</pull_request>`,
     failures,

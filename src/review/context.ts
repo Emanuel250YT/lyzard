@@ -77,7 +77,7 @@ export function prepareDiffContext(files: SourceFile[], budgetChars: number, inc
     ...fileBlocks,
   ];
   if (omitted.length > 0) {
-    sections.push(`<omitted_files reason="binary, too large or over the context budget">\n${omitted.join('\n')}\n</omitted_files>`);
+    sections.push(`<omitted_files reason="binary, too large or over the context budget">\n${omitted.map((path) => promptAttribute(path)).join('\n')}\n</omitted_files>`);
   }
 
   return { text: sections.join('\n\n'), parsed, contents, included, omitted };
