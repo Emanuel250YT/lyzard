@@ -258,7 +258,7 @@ export function reportPage(context: PageContext, repo: WebRepo, report: ProjectR
     const { filesRead, filesTotal, charsRead, charsTotal } = report.coverage;
     facts.push(html`<p>${m.coverage(filesRead, filesTotal, compact(charsRead, language), compact(charsTotal, language))}</p>`);
   }
-  if (report.usage) facts.push(html`<p>${m.cost(report.usage.model, usd(report.usage.costUsd))}</p>`);
+  if (report.usage) facts.push(html`<p>${m.cost(usd(report.usage.costUsd))}</p>`);
   if (anchor === 'verified' && report.anchor) {
     facts.push(
       html`<p>${m.anchor.verified(report.anchor.network, report.anchor.seq)}${report.anchor.txUrl ? html` <a href="${report.anchor.txUrl}">${m.anchor.transaction}</a>` : ''}</p>`,

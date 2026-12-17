@@ -16,7 +16,7 @@ checkbox or asks for a change.
 | **Chat** | Mention `@lyzard` in a PR comment or an inline thread to ask a question or request a change (`@lyzard rename this to fetchUser`). Change requests are pushed as a commit. |
 | **PR summary** | Adds a summary and a per-file walkthrough to the PR description, inside markers, without touching the author's text. |
 | **Merge gate** | A `Lyzard` check run fails when there are findings in `block_on` (default `critical`). Make it a required check to block merges. |
-| **Auto-merge** | Opt in with `merge.auto`: once Lyzard's review of the head commit has no open findings in `merge.hold_on` (default `critical` and `major`) and every check passed, Lyzard merges the PR and deletes its branch. Stacked PRs move to the merged PR's base first. |
+| **Auto-merge** | Opt in with `merge.auto`: Lyzard waits until the changes it asked for are made (pushed, or applied with its "Apply this fix" checkboxes), and once its review of the head commit has no open findings in `merge.hold_on` (default: every severity) and every check passed, it merges the PR and deletes its branch. Stacked PRs move to the merged PR's base first. |
 | **Custom checks and rules** | Natural-language checks in `.lyzard.yml`, review rules in `.lyzard/rules/*.md`, plus `CLAUDE.md` / `AGENTS.md` / `CONTRIBUTING.md` as context. |
 | **Automatic model choice** | Each task goes to the cheapest model that fits it: Haiku for docs-only changes and quick questions, Sonnet for regular changes, Opus for large or security-sensitive ones. Results that fail a check are retried on a stronger model, and Lyzard learns per repository when the cheaper model is not enough. |
 | **Tamper-proof state on Stellar** | The digest of every dashboard state is recorded in a Soroban contract that only the bot can write. An edited, replayed or copied dashboard is discarded instead of being trusted. |
@@ -162,7 +162,7 @@ every key. Lyzard never reads its configuration from the pull request itself.
   A result that comes back malformed, cut off, refused, or that fails a task check (review findings
   pointing outside the diff, CI or chat edits that do not apply) is retried one tier up. Escalations are
   remembered per repository and task: three within the last ten runs make that repository start one tier
-  higher for 14 days. The dashboard footer shows the model, why it was picked, and the estimated cost,
+  higher for 14 days. The dashboard footer shows why the tier was picked, the input and output tokens and the estimated cost (never the model name),
   plus the Stellar transaction that recorded the state and the contract's address, linked to the explorer.
 - **Job queue.** Webhooks are answered immediately and work runs in an in-process queue: one PR at a
   time per PR, several PRs in parallel, and a burst of pushes collapses into one review of the latest

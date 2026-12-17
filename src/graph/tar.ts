@@ -35,10 +35,12 @@ function paxPath(data: Buffer): string | null {
 
 /**
  * Regular files of a gzipped tar archive (the format of GitHub's repository tarballs). `wanted`
- * filters by path before a file's bytes are copied.
+ * filters by path before a file's bytes are copied. Decompression stops with a RangeError past
+ * `maxBytes`, so an archive that inflates far beyond its stated size cannot exhaust memory.
  */
-export function readTarGz(archive: Buffer, wanted: (path: string) => boolean): TarEntry[] {
-  const tar = gunzipSync(archive);
+export function readTarGz(archive: Buffer, wanted: (path: string) => boolean, maxBytes: number): TarEntry[] {
+  if (archive.length > maxBytes) throw new RangeError(`archive of ${archive.length} bytes is over the ${maxBytes}-byte limit`);
+  const tar = gunzipSync(archive, { maxOutputLength: maxBytes });
   const entries: TarEntry[] = [];
   let offset = 0;
   let longPath: string | null = null;

@@ -170,7 +170,6 @@ export function renderDashboardBody(state: DashboardState, options: RenderOption
     footer.push(
       m.footer({
         sha: shortSha(state.review.sha),
-        model: usage.model,
         route: routeLabel(usage, m),
         input: formatTokens(usage.inputTokens),
         cached: usage.cacheReadTokens > 0 ? formatTokens(usage.cacheReadTokens) : null,

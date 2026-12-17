@@ -103,8 +103,12 @@ export const RepoConfigSchema = z
         method: z.enum(['merge', 'squash', 'rebase']).default('merge'),
         /** Delete the head branch after merging (never the default branch). */
         delete_branch: z.boolean().default(true),
-        /** Open finding severities that keep a pull request from being merged automatically. */
-        hold_on: z.array(SeveritySchema).default(['critical', 'major']),
+        /**
+         * Open finding severities that keep a pull request from being merged automatically. Every
+         * severity by default: a pull request merges once the changes Lyzard asked for are made
+         * (pushed, or applied with its checkboxes) and a review of the new head finds nothing open.
+         */
+        hold_on: z.array(SeveritySchema).default(['critical', 'major', 'minor', 'nit']),
         /** Pull requests with this label are never merged automatically. */
         hold_label: z.string().min(1).default('lyzard-hold'),
       })
