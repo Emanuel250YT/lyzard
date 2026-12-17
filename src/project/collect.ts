@@ -49,6 +49,23 @@ const PROJECT_IGNORED_PATHS = [
   '**/*.{glb,gltf,fbx,obj,blend,unitypackage,uasset,umap}',
 ];
 
+/**
+ * Files that hold credentials rather than code. They are never sent to the model, so a whole
+ * project review cannot copy a key into a report; example files stay, they document configuration.
+ */
+const SECRET_FILE_PATHS = [
+  '**/.env',
+  '**/.env.*',
+  '**/*.env',
+  '**/*.{pem,key,crt,cer,der,p8,p12,pfx,jks,keystore,ppk,asc,gpg,kdbx,tfstate,tfvars}',
+  '**/id_{rsa,dsa,ecdsa,ed25519}*',
+  '**/{credentials,service-account,serviceaccount,secrets,secret}*.{json,yml,yaml,toml}',
+  '**/.{npmrc,pypirc,netrc,git-credentials,htpasswd,pgpass}',
+  '**/.aws/**',
+  '**/.ssh/**',
+];
+const SECRET_FILE_EXCEPTIONS = ['**/*.{example,sample,template,dist}', '**/*.{example,sample,template}.*'];
+
 /** Files larger than this are almost always generated or data. */
 export const MAX_PROJECT_FILE_BYTES = 150_000;
 
@@ -100,9 +117,10 @@ export function selectProjectFiles(entries: TreeEntry[], config: RepoConfig, max
     [...DEFAULT_IGNORED_PATHS, ...PROJECT_IGNORED_PATHS, ...config.review.ignore_paths, ...config.project.ignore_paths],
     { dot: true, nocase: true },
   );
+  const secretFile = picomatch(SECRET_FILE_PATHS, { dot: true, nocase: true, ignore: SECRET_FILE_EXCEPTIONS });
   const isSensitive = createSensitivityCheck(config.routing.sensitive_paths);
   const candidates = entries
-    .filter((entry) => entry.size > 0 && entry.size <= MAX_PROJECT_FILE_BYTES && !ignored(entry.path))
+    .filter((entry) => entry.size > 0 && entry.size <= MAX_PROJECT_FILE_BYTES && !ignored(entry.path) && !secretFile(entry.path))
     .sort((a, b) => a.path.localeCompare(b.path));
 
   const ranked = [...candidates].sort(

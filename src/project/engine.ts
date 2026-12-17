@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { numberLines } from '@/core/text';
+import { defuseTags, numberLines, promptAttribute } from '@/core/text';
 import type { ContextDoc } from '@/github/repo-context';
 import { LANGUAGE_NAMES, type Language, SEVERITY_RANK, type Severity } from '@/i18n/messages';
 import type { LlmClient, ModelChoice, Usage } from '@/llm/client';
@@ -79,12 +79,12 @@ export type ProjectCall = <T>(
 
 function docsSection(tag: string, docs: ContextDoc[]): string {
   if (docs.length === 0) return '';
-  return `<${tag}>\n${docs.map((doc) => `<doc path="${doc.path}">\n${doc.content}\n</doc>`).join('\n')}\n</${tag}>`;
+  return `<${tag}>\n${docs.map((doc) => `<doc path="${promptAttribute(doc.path)}">\n${defuseTags(doc.content)}\n</doc>`).join('\n')}\n</${tag}>`;
 }
 
 function filesSection(files: ProjectFile[]): string {
   return files
-    .map((file) => `<file path="${file.path}">\n${numberLines(file.content.replace(/\r\n/g, '\n'))}\n</file>`)
+    .map((file) => `<file path="${promptAttribute(file.path)}">\n${defuseTags(numberLines(file.content.replace(/\r\n/g, '\n')))}\n</file>`)
     .join('\n');
 }
 
@@ -93,8 +93,8 @@ function header(input: ProjectInput, task: string): string {
     `<task>\n${task}\nWrite all human-readable text in ${LANGUAGE_NAMES[input.language]}.\n</task>`,
     docsSection('repository_rules', input.rules),
     docsSection('repository_docs', input.docs),
-    `<repository name="${input.repository}" branch="${input.branch}" commit="${input.sha}" />`,
-    `<repository_tree>\n${renderTree(input.tree)}\n</repository_tree>`,
+    `<repository name="${promptAttribute(input.repository)}" branch="${promptAttribute(input.branch)}" commit="${promptAttribute(input.sha)}" />`,
+    `<repository_tree>\n${renderTree(input.tree.map(promptAttribute))}\n</repository_tree>`,
   ]
     .filter((section) => section !== '')
     .join('\n\n');
@@ -112,12 +112,12 @@ export function buildPartPrompt(input: ProjectInput, files: ProjectFile[], part:
 
 export function buildSynthesisPrompt(input: ProjectInput, parts: ProjectPartOutput[]): string {
   const task = `The repository was reviewed in ${parts.length} parts. Using the notes and candidate findings of every part, write the final report: merge duplicates, drop findings that do not hold up, rank by real impact, and keep at most ${MAX_PROJECT_FINDINGS} findings with their original paths and line numbers.`;
-  const notes = parts.map((part, index) => `<part number="${index + 1}">\n${part.notes}\n</part>`).join('\n');
+  const notes = parts.map((part, index) => `<part number="${index + 1}">\n${defuseTags(part.notes)}\n</part>`).join('\n');
   const candidates = parts
     .flatMap((part) => part.findings)
     .map(
       (finding) =>
-        `- ${finding.severity} · ${finding.category} · ${finding.path}:${finding.start_line}-${finding.end_line} · ${finding.title}\n  ${finding.explanation.replace(/\n/g, ' ')}\n  Recommendation: ${finding.recommendation.replace(/\n/g, ' ')}`,
+        `- ${finding.severity} · ${finding.category} · ${promptAttribute(finding.path)}:${finding.start_line}-${finding.end_line} · ${defuseTags(finding.title)}\n  ${defuseTags(finding.explanation.replace(/\n/g, ' '))}\n  Recommendation: ${defuseTags(finding.recommendation.replace(/\n/g, ' '))}`,
     )
     .join('\n');
   return `${header(input, task)}\n\n<part_notes>\n${notes}\n</part_notes>\n\n<candidate_findings>\n${candidates || '(none)'}\n</candidate_findings>`;
