@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { CiFailure } from '@/ci/collect';
-import { numberLines, truncate } from '@/core/text';
+import { containsSecret, defuseTags, numberLines, promptAttribute, restoreTags, truncate } from '@/core/text';
 import type { CiGroupState } from '@/dashboard/state';
 import { type SearchReplaceEdit, applySearchReplace } from '@/diff/edits';
 import { LANGUAGE_NAMES, type Language } from '@/i18n/messages';
@@ -46,18 +46,18 @@ export function buildCiPrompt(input: CiInput): string {
   const failures = input.failures
     .map(
       (failure) =>
-        `<ci_failure key="${failure.key}" name="${failure.name}"${failure.failedStep ? ` failed_step="${failure.failedStep}"` : ''}>\n${failure.log}\n</ci_failure>`,
+        `<ci_failure key="${promptAttribute(failure.key)}" name="${promptAttribute(failure.name)}"${failure.failedStep ? ` failed_step="${promptAttribute(failure.failedStep)}"` : ''}>\n${defuseTags(failure.log)}\n</ci_failure>`,
     )
     .join('\n\n');
   const extra = [...input.extraFiles]
-    .map(([path, content]) => `<file path="${path}" note="mentioned in the logs, line-numbered">\n${numberLines(content)}\n</file>`)
+    .map(([path, content]) => `<file path="${promptAttribute(path)}" note="mentioned in the logs, line-numbered">\n${defuseTags(numberLines(content))}\n</file>`)
     .join('\n\n');
   return [
     `<task>
 Diagnose the failed CI jobs of this pull request. Write all human-readable text in ${LANGUAGE_NAMES[input.language]}.
-Failure keys: ${input.failures.map((failure) => failure.key).join(', ')}
+Failure keys: ${input.failures.map((failure) => promptAttribute(failure.key)).join(', ')}
 </task>`,
-    `<pull_request>\n<title>${input.title}</title>\n<description>\n${truncate(input.description || '(empty)', 4000)}\n</description>\n</pull_request>`,
+    `<pull_request>\n<title>${defuseTags(input.title)}</title>\n<description>\n${defuseTags(truncate(input.description || '(empty)', 4000))}\n</description>\n</pull_request>`,
     failures,
     input.diff.text,
     extra,
@@ -66,8 +66,17 @@ Failure keys: ${input.failures.map((failure) => failure.key).join(', ')}
     .join('\n\n');
 }
 
-/** Dry-runs every edit against the files Claude saw; a group with any invalid edit gets none. */
+/** An edit as written by the model, with the prompt tags it saw defused turned back into real code. */
+export function restoreEdit(edit: SearchReplaceEdit): SearchReplaceEdit {
+  return { ...edit, find: restoreTags(edit.find), replace: restoreTags(edit.replace) };
+}
+
+/**
+ * Dry-runs every edit against the files Claude saw; a group with any invalid edit gets none. New
+ * code shaped like a credential is invalid too (see `containsSecret`).
+ */
 export function validateEdits(edits: SearchReplaceEdit[], files: Map<string, string>): boolean {
+  if (edits.some((edit) => containsSecret(edit.replace))) return false;
   const working = new Map(files);
   for (const edit of edits) {
     const current = working.has(edit.path) ? working.get(edit.path)! : null;
@@ -98,7 +107,8 @@ export function normalizeCi(output: CiOutput, input: CiInput): Omit<CiAnalysis, 
     if (keys.length === 0) continue;
     keys.forEach((key) => seen.add(key));
     const failures = keys.map((key) => byKey.get(key)!);
-    const edits = group.category === 'code' && validateEdits(group.edits, files) ? group.edits : [];
+    const proposed = group.edits.map(restoreEdit);
+    const edits = group.category === 'code' && validateEdits(proposed, files) ? proposed : [];
     if (group.category === 'code' && group.edits.length > 0 && edits.length === 0) invalidFixes += 1;
     groups.push({
       id: createHash('sha1').update([...keys].sort().join(',')).digest('hex').slice(0, 8),

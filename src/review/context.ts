@@ -1,4 +1,4 @@
-import { numberLines, truncate } from '@/core/text';
+import { defuseTags, numberLines, promptAttribute, truncate } from '@/core/text';
 import { type ParsedPatch, annotatePatch, countChangedLines, parsePatch } from '@/diff/patch';
 
 export interface SourceFile {
@@ -44,8 +44,8 @@ export function prepareDiffContext(files: SourceFile[], budgetChars: number, inc
 
   for (const file of byImpact) {
     const annotated = truncate(annotatePatch(parsed.get(file.path)!), MAX_PATCH_CHARS);
-    const renamed = file.previousPath ? ` previous_path="${file.previousPath}"` : '';
-    const block = `<diff path="${file.path}" status="${file.status}"${renamed}>\n${annotated}\n</diff>`;
+    const renamed = file.previousPath ? ` previous_path="${promptAttribute(file.previousPath)}"` : '';
+    const block = `<diff path="${promptAttribute(file.path)}" status="${file.status}"${renamed}>\n${defuseTags(annotated)}\n</diff>`;
     if (block.length > remaining) {
       omitted.push(file.path);
       continue;
@@ -60,7 +60,7 @@ export function prepareDiffContext(files: SourceFile[], budgetChars: number, inc
   if (includeContents) {
     for (const file of byImpact) {
       if (!included.has(file.path) || file.content === null || file.content.length > MAX_FILE_CHARS) continue;
-      const block = `<file path="${file.path}" note="full new version, line-numbered">\n${numberLines(file.content)}\n</file>`;
+      const block = `<file path="${promptAttribute(file.path)}" note="full new version, line-numbered">\n${defuseTags(numberLines(file.content))}\n</file>`;
       if (block.length > remaining) continue;
       remaining -= block.length;
       contents.set(file.path, file.content);
@@ -69,7 +69,7 @@ export function prepareDiffContext(files: SourceFile[], budgetChars: number, inc
   }
 
   const listing = files
-    .map((file) => `- ${file.path} (${file.status}${included.has(file.path) ? '' : ', not shown'})`)
+    .map((file) => `- ${promptAttribute(file.path)} (${file.status}${included.has(file.path) ? '' : ', not shown'})`)
     .join('\n');
   const sections = [
     `<changed_files>\n${listing}\n</changed_files>`,
@@ -77,7 +77,7 @@ export function prepareDiffContext(files: SourceFile[], budgetChars: number, inc
     ...fileBlocks,
   ];
   if (omitted.length > 0) {
-    sections.push(`<omitted_files reason="binary, too large or over the context budget">\n${omitted.join('\n')}\n</omitted_files>`);
+    sections.push(`<omitted_files reason="binary, too large or over the context budget">\n${omitted.map(promptAttribute).join('\n')}\n</omitted_files>`);
   }
 
   return { text: sections.join('\n\n'), parsed, contents, included, omitted };

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { RepoConfig } from '@/config/repo-config';
+import { containsSecret, defuseTags, promptAttribute, restoreTags } from '@/core/text';
 import type { CheckResult, StoredFinding } from '@/dashboard/state';
 import { isRangeCommentable } from '@/diff/patch';
 import type { ContextDoc } from '@/github/repo-context';
@@ -46,7 +47,7 @@ const MAX_FIX_CHARS = 6_000;
 
 function docsSection(tag: string, docs: ContextDoc[]): string {
   if (docs.length === 0) return '';
-  return `<${tag}>\n${docs.map((doc) => `<doc path="${doc.path}">\n${doc.content}\n</doc>`).join('\n')}\n</${tag}>`;
+  return `<${tag}>\n${docs.map((doc) => `<doc path="${promptAttribute(doc.path)}">\n${defuseTags(doc.content)}\n</doc>`).join('\n')}\n</${tag}>`;
 }
 
 export function buildReviewPrompt(input: ReviewInput, context: PreparedContext): string {
@@ -59,19 +60,22 @@ export function buildReviewPrompt(input: ReviewInput, context: PreparedContext):
     previous.length === 0
       ? ''
       : `<previous_findings>\n${previous
-          .map((finding) => `- id=${finding.id} ${finding.severity} ${finding.path}:${finding.startLine}-${finding.endLine} ${finding.title}`)
+          .map(
+            (finding) =>
+              `- id=${finding.id} ${finding.severity} ${promptAttribute(finding.path)}:${finding.startLine}-${finding.endLine} ${defuseTags(finding.title)}`,
+          )
           .join('\n')}\n</previous_findings>`;
 
   return [
     `<task>
-Review this pull request (${input.headRef} → ${input.baseRef}). Report at most ${input.maxFindings} findings, only with severity ${input.minSeverity} or higher, most severe first.
+Review this pull request (${promptAttribute(input.headRef)} → ${promptAttribute(input.baseRef)}). Report at most ${input.maxFindings} findings, only with severity ${input.minSeverity} or higher, most severe first.
 Write all human-readable text in ${LANGUAGE_NAMES[input.language]}.
 </task>`,
     docsSection('repository_rules', input.rules),
     docsSection('repository_docs', input.docs),
     checks,
     previousSection,
-    `<pull_request>\n<title>${input.title}</title>\n<author>${input.author}</author>\n<description>\n${input.description || '(empty)'}\n</description>\n</pull_request>`,
+    `<pull_request>\n<title>${defuseTags(input.title)}</title>\n<author>${defuseTags(input.author)}</author>\n<description>\n${defuseTags(input.description || '(empty)')}\n</description>\n</pull_request>`,
     context.text,
   ]
     .filter((section) => section !== '')
@@ -138,8 +142,9 @@ export function normalizeReview(
     let fix: StoredFinding['fix'] = null;
     if (raw.fix && raw.fix.replacement.length <= MAX_FIX_CHARS) {
       const original = originalLines(context, raw.path, startLine, endLine);
-      if (original !== null && original !== raw.fix.replacement) {
-        fix = { original, replacement: raw.fix.replacement, description: raw.fix.description };
+      const replacement = restoreTags(raw.fix.replacement);
+      if (original !== null && original !== replacement && !containsSecret(replacement)) {
+        fix = { original, replacement, description: raw.fix.description };
       }
     }
 

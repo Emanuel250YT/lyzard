@@ -2,6 +2,7 @@ import { type PrJobContext, dashboardContext, renderOptions, repositoryScope } f
 import { collectFailures, pathsInLog } from '@/ci/collect';
 import { type CiInput, runCiAnalysis } from '@/ci/engine';
 import { routePreferences } from '@/config/repo-config';
+import { redactSecrets } from '@/core/text';
 import { actionId } from '@/dashboard/actions';
 import type { CiGroupState, DashboardState } from '@/dashboard/state';
 import { type DashboardHandle, loadDashboard, saveDashboard } from '@/dashboard/store';
@@ -47,7 +48,7 @@ export async function applyCiGroupFix(
       context.pr,
       info.headRef,
       editsToChanges(group.edits),
-      `${group.commitMessage ?? `Fix CI: ${group.title}`}\n\nApplied by Lyzard.`,
+      `${redactSecrets(group.commitMessage ?? `Fix CI: ${group.title}`)}\n\nApplied by Lyzard.`,
     );
     state.actions[id] = { state: 'done', message: '', commitSha: commit.sha };
   } catch (error) {

@@ -80,6 +80,7 @@ export interface Messages {
     commitFailed: (reason: string) => string;
     cannotCommitFork: string;
     cannotCommitPermission: string;
+    needsWriteAccess: string;
     error: (detail: string) => string;
   };
 }
@@ -195,6 +196,7 @@ const en: Messages = {
       'This pull request comes from a fork, so I cannot push to its branch. Here is the change instead.',
     cannotCommitPermission:
       'Only collaborators with write access can ask me to push changes. Here is the change instead.',
+    needsWriteAccess: 'Only collaborators with write access can use this command.',
     error: (detail) => `⚠️ Something went wrong: ${detail}`,
   },
 };
@@ -304,6 +306,7 @@ const es: Messages = {
       'Este pull request viene de un fork, así que no puedo subir commits a su rama. Te dejo el cambio acá.',
     cannotCommitPermission:
       'Solo colaboradores con permiso de escritura pueden pedirme que suba cambios. Te dejo el cambio acá.',
+    needsWriteAccess: 'Solo quienes tienen permiso de escritura en el repo pueden usar este comando.',
     error: (detail) => `⚠️ Algo salió mal: ${detail}`,
   },
 };
