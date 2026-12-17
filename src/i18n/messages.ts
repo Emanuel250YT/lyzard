@@ -87,7 +87,16 @@ export interface Messages {
     needsWriteAccess: string;
     error: (detail: string) => string;
   };
+  /** Comments from automatic merges (`merge.auto`). */
+  autoMerge: {
+    merged: (shortSha: string, deletedBranch: string | null) => string;
+    notMerged: (reason: string) => string;
+    reasons: { dirty: string; blocked: string; behind: string; refused: (detail: string) => string };
+  };
 }
+
+/** A branch name as inline code (backticks cannot be escaped inside it). */
+const branchCode = (branch: string): string => `\`${branch.replace(/`/g, '')}\``;
 
 /** Estimated cost, e.g. "≈ $0.04" / "≈ US$ 0,04". */
 export function formatUsd(usd: number, language: Language): string {
@@ -214,6 +223,18 @@ const en: Messages = {
     needsWriteAccess: 'Only collaborators with write access can use this command.',
     error: (detail) => `⚠️ Something went wrong: ${detail}`,
   },
+  autoMerge: {
+    merged: (sha, branch) =>
+      `🦎 Merged automatically: the review of ${sha} holds nothing back and every check passed.` +
+      (branch ? ` Deleted the branch ${branchCode(branch)}.` : ''),
+    notMerged: (reason) => `🦎 Auto-merge is on, but I could not merge this pull request: ${reason}`,
+    reasons: {
+      dirty: 'it has conflicts with its base branch.',
+      blocked: 'branch protection rules (required reviews or checks) are not met yet.',
+      behind: 'its branch is behind the base branch and has to be updated first.',
+      refused: (detail) => `GitHub refused the merge (${detail}).`,
+    },
+  },
 };
 
 const es: Messages = {
@@ -334,6 +355,18 @@ const es: Messages = {
       'Solo colaboradores con permiso de escritura pueden pedirme que suba cambios. Te dejo el cambio acá.',
     needsWriteAccess: 'Solo quienes tienen permiso de escritura en el repo pueden usar este comando.',
     error: (detail) => `⚠️ Algo salió mal: ${detail}`,
+  },
+  autoMerge: {
+    merged: (sha, branch) =>
+      `🦎 Mergeado automáticamente: la revisión de ${sha} no deja nada pendiente y todos los checks pasaron.` +
+      (branch ? ` Borré la rama ${branchCode(branch)}.` : ''),
+    notMerged: (reason) => `🦎 El merge automático está activo, pero no pude mergear este pull request: ${reason}`,
+    reasons: {
+      dirty: 'tiene conflictos con su rama base.',
+      blocked: 'todavía no se cumplen las reglas de protección de la rama (reviews o checks obligatorios).',
+      behind: 'su rama está atrás de la rama base y primero hay que actualizarla.',
+      refused: (detail) => `GitHub rechazó el merge (${detail}).`,
+    },
   },
 };
 

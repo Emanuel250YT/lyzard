@@ -8,7 +8,8 @@ for features and setup.
 - `src/main.ts` — HTTP server, octokit `App`, webhook middleware.
 - `src/app/` — dependency wiring (`deps.ts`) and webhook handlers (`handlers.ts`).
 - `src/jobs/` — per-PR jobs: `review`, `ci`, `mention` (chat/commands), `actions` (dashboard checkboxes),
-  `request` (manual review requests), plus `project` (whole-project review of a branch).
+  `request` (manual review requests), `project` (whole-project review of a branch),
+  `merge` (opt-in automatic merge once the review and checks are clean).
 - `src/review/`, `src/ci/`, `src/chat/` — GitHub-independent engines: prompt building, Claude call,
   output normalization. Keep them pure so they stay testable.
 - `src/project/` — whole-project reviews: file selection (`collect.ts`), engine (single pass or parts +

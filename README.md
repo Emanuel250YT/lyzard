@@ -16,6 +16,7 @@ checkbox or asks for a change.
 | **Chat** | Mention `@lyzard` in a PR comment or an inline thread to ask a question or request a change (`@lyzard rename this to fetchUser`). Change requests are pushed as a commit. |
 | **PR summary** | Adds a summary and a per-file walkthrough to the PR description, inside markers, without touching the author's text. |
 | **Merge gate** | A `Lyzard` check run fails when there are findings in `block_on` (default `critical`). Make it a required check to block merges. |
+| **Auto-merge** | Opt in with `merge.auto`: once Lyzard's review of the head commit has no open findings in `merge.hold_on` (default `critical` and `major`) and every check passed, Lyzard merges the PR and deletes its branch. Stacked PRs move to the merged PR's base first. |
 | **Custom checks and rules** | Natural-language checks in `.lyzard.yml`, review rules in `.lyzard/rules/*.md`, plus `CLAUDE.md` / `AGENTS.md` / `CONTRIBUTING.md` as context. |
 | **Automatic model choice** | Each task goes to the cheapest model that fits it: Haiku for docs-only changes and quick questions, Sonnet for regular changes, Opus for large or security-sensitive ones. Results that fail a check are retried on a stronger model, and Lyzard learns per repository when the cheaper model is not enough. |
 | **Tamper-proof state on Stellar** | The digest of every dashboard state is recorded in a Soroban contract that only the bot can write. An edited, replayed or copied dashboard is discarded instead of being trusted. |
@@ -186,6 +187,10 @@ every key. Lyzard never reads its configuration from the pull request itself.
   Lyzard refuses to start if its key is not the contract's writer.
 - Pushing code (checkboxes, chat edits, CI fixes) requires a collaborator with write access, and never
   happens on pull requests from forks.
+- Auto-merge is off unless the default branch's `.lyzard.yml` turns it on. It only merges pull requests
+  from the same repository whose author has write access, never drafts or PRs labeled `lyzard-hold`, and
+  passes the reviewed commit to GitHub so a later push makes the merge fail instead of landing unreviewed
+  code. A PR that changes `.github/workflows/` needs the app's `Workflows: write` permission to merge.
 - By default only collaborators with write access can talk to Lyzard (`chat.allow`), which protects
   your Claude budget on public repositories.
 - PR content and repository files are treated as untrusted data in every prompt: Lyzard's own prompt
