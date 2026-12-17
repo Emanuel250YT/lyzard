@@ -162,7 +162,7 @@ export function scheduleBranchSweeps(app: App, logger: Logger): void {
     void sweepAllRepositories(app, logger).catch((error: unknown) => logger.warn({ err: error }, 'merged branch sweep failed'));
   };
   setTimeout(run, 60_000).unref();
-  setInterval(run, SWEEP_INTERVAL_MS).unref();
+  setInterval(run, SWEEP_INTERVAL_MS / 4).unref();
 }
 
 /** Forgets when repositories were swept (tests). */
