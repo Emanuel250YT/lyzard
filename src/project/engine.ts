@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { defuseTags, numberLines, promptAttribute } from '@/core/text';
+import { defuseTags, numberLines, promptAttribute, restoreAttribute } from '@/core/text';
 import type { ContextDoc } from '@/github/repo-context';
 import { LANGUAGE_NAMES, type Language, SEVERITY_RANK, type Severity } from '@/i18n/messages';
 import type { LlmClient, ModelChoice, Usage } from '@/llm/client';
@@ -138,7 +138,9 @@ export function normalizeFindings(raw: RawProjectFinding[], lineCounts: Map<stri
   const findings: ProjectFinding[] = [];
   const seen = new Set<string>();
   let stray = 0;
-  for (const item of raw) {
+  for (const returned of raw) {
+    // Paths reach the model escaped; undo that before matching them to real files.
+    const item = { ...returned, path: restoreAttribute(returned.path) };
     const lines = lineCounts.get(item.path);
     const first = Math.trunc(Math.min(item.start_line, item.end_line));
     const last = Math.trunc(Math.max(item.start_line, item.end_line));
