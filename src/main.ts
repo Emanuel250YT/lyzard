@@ -10,6 +10,7 @@ import { SpendBudget } from '@/core/budget';
 import { createLogger } from '@/core/logger';
 import { JobQueue } from '@/core/queue';
 import { StellarStateLedger } from '@/ledger/stellar';
+import { scheduleBranchSweeps } from '@/jobs/branches';
 import { ensureReviewLabels } from '@/jobs/request';
 import { createLlmClient } from '@/llm/client';
 import { SymbolCache } from '@/graph/cache';
@@ -131,6 +132,7 @@ server.listen(env.PORT, () => {
     `Lyzard is listening on ${webhooksPath}`,
   );
   void ensureReviewLabels(app, logger).catch((error: unknown) => logger.warn({ err: error }, 'review label sweep failed'));
+  scheduleBranchSweeps(app, logger);
 });
 
 async function shutdown(signal: string): Promise<void> {
