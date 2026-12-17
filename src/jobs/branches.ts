@@ -10,7 +10,10 @@ export interface MergedBranch {
   headRef: string;
   /** The commit that was merged: a branch that moved on since keeps its new work. */
   headSha: string;
-  /** Where open pull requests stacked on the branch move before it goes. */
+  /**
+   * The branch it was merged into: open pull requests stacked on the branch move there before it
+   * goes, and a branch that moved on is still deleted when everything on it is already there.
+   */
   baseRef: string;
 }
 
@@ -45,9 +48,22 @@ export async function retargetAndDelete(octokit: Octokit, repo: RepoRef, headRef
   }
 }
 
+/** Whether every commit up to `sha` is already on `base`, so deleting a branch at `sha` loses nothing. */
+async function containedIn(octokit: Octokit, repo: RepoRef, base: string, sha: string): Promise<boolean> {
+  try {
+    const { data } = await octokit.rest.repos.compareCommitsWithBasehead({ ...repo, basehead: `${base}...${sha}`, per_page: 1 });
+    return data.status === 'behind' || data.status === 'identical';
+  } catch (error) {
+    if (isStatus(error, 404)) return false;
+    throw error;
+  }
+}
+
 /**
- * Deletes the branch of a merged pull request, unless it is the default branch, it got new commits
- * after the merge, or another open pull request still comes from it.
+ * Deletes the branch of a merged pull request, unless it is the default branch, it holds commits
+ * its base does not have (new work after the merge), or another open pull request still comes from it.
+ * A branch that moved only by taking in merged work (a stacked pull request merged into it, then the
+ * whole stack into its base) is deleted: everything on it is already in the base.
  */
 export async function deleteMergedBranch(octokit: Octokit, repo: RepoRef, defaultBranch: string, branch: MergedBranch): Promise<BranchCleanup> {
   if (branch.headRef === defaultBranch) return 'default-branch';
@@ -59,7 +75,7 @@ export async function deleteMergedBranch(octokit: Octokit, repo: RepoRef, defaul
     if (isStatus(error, 404)) return 'gone';
     throw error;
   }
-  if (tip !== branch.headSha) return 'moved';
+  if (tip !== branch.headSha && !(await containedIn(octokit, repo, branch.baseRef, tip))) return 'moved';
   const { data: details } = await octokit.rest.repos.getBranch({ ...repo, branch: branch.headRef });
   if (details.protected) return 'protected';
   const { data: open } = await octokit.rest.pulls.list({ ...repo, state: 'open', head: `${repo.owner}:${branch.headRef}`, per_page: 1 });
@@ -68,8 +84,9 @@ export async function deleteMergedBranch(octokit: Octokit, repo: RepoRef, defaul
 }
 
 /**
- * Deletes the branches whose pull request was merged and that did not move since: the ones merged
- * before `cleanup.merged_branches` was turned on, or while Lyzard was down. Returns how many went.
+ * Deletes the branches whose pull request was merged and that hold nothing the merge did not take:
+ * the ones merged before `cleanup.merged_branches` was turned on, while Lyzard was down, or into a
+ * stacked branch that reached the base later. Returns how many went.
  */
 export async function sweepMergedBranches(octokit: Octokit, repo: RepoRef, defaultBranch: string, log: Logger): Promise<number> {
   const branches: Array<{ name: string; sha: string }> = [];
@@ -82,9 +99,12 @@ export async function sweepMergedBranches(octokit: Octokit, repo: RepoRef, defau
     if (branch.name === defaultBranch) continue;
     try {
       const { data: pulls } = await octokit.rest.pulls.list({ ...repo, state: 'closed', head: `${repo.owner}:${branch.name}`, per_page: 20 });
-      const merged = pulls.find((pull) => pull.merged_at !== null && pull.head.sha === branch.sha);
+      // The pull request that merged this exact commit, else the latest merged one: `deleteMergedBranch`
+      // then keeps the branch unless its base already has every commit on it.
+      const merged =
+        pulls.find((pull) => pull.merged_at !== null && pull.head.sha === branch.sha) ?? pulls.find((pull) => pull.merged_at !== null);
       if (!merged) continue;
-      const result = await deleteMergedBranch(octokit, repo, defaultBranch, { headRef: branch.name, headSha: branch.sha, baseRef: merged.base.ref });
+      const result = await deleteMergedBranch(octokit, repo, defaultBranch, { headRef: branch.name, headSha: merged.head.sha, baseRef: merged.base.ref });
       if (result === 'deleted') deleted += 1;
     } catch (error) {
       log.warn({ err: error, branch: branch.name }, 'could not clean up a merged branch');

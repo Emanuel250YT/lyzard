@@ -16,7 +16,7 @@ interface Pull {
   base: { ref: string };
 }
 
-function github(options: { tips: Record<string, string>; pulls?: Pull[]; config?: string; protectedBranches?: string[] }) {
+function github(options: { tips: Record<string, string>; pulls?: Pull[]; config?: string; protectedBranches?: string[]; contained?: string[] }) {
   const tips = { ...options.tips };
   const pulls = options.pulls ?? [];
   const gh = new FakeGitHub()
@@ -43,6 +43,14 @@ function github(options: { tips: Record<string, string>; pulls?: Pull[]; config?
       const pull = pulls.find((candidate) => candidate.number === Number(request.path.split('/').pop()));
       if (pull) pull.base.ref = (request.body as { base: string }).base;
       return pull;
+    })
+    .on('GET /repos/acme/app/branches/*', (request) => {
+      const name = request.path.replace('/repos/acme/app/branches/', '');
+      return tips[name] ? { name, commit: { sha: tips[name] }, protected: options.protectedBranches?.includes(name) ?? false } : undefined;
+    })
+    .on('GET /repos/acme/app/compare/*', (request) => {
+      const sha = request.path.split('...').pop()!;
+      return { status: options.contained?.includes(sha) ? 'behind' : 'diverged', ahead_by: 0, behind_by: 1, commits: [], files: [] };
     })
     .on('GET /repos/acme/app/branches', () =>
       Object.entries(tips).map(([name, sha]) => ({ name, commit: { sha }, protected: false })),
@@ -80,6 +88,14 @@ describe('deleteMergedBranch', () => {
     expect(await deleteMergedBranch(env.octokit, repo, 'main', branch('release'))).toBe('protected');
     expect(await deleteMergedBranch(env.octokit, repo, 'main', branch('gone'))).toBe('gone');
     expect(Object.keys(env.tips).sort()).toEqual(['main', 'moved', 'release', 'shared']);
+  });
+
+  it('deletes a branch that moved only by taking in work its base already has', async () => {
+    const STACKED = 'c'.repeat(40);
+    const env = github({ tips: { main: LATER, stack: STACKED, wip: LATER }, contained: [STACKED] });
+    expect(await deleteMergedBranch(env.octokit, repo, 'main', { headRef: 'stack', headSha: MERGED, baseRef: 'main' })).toBe('deleted');
+    expect(await deleteMergedBranch(env.octokit, repo, 'main', { headRef: 'wip', headSha: MERGED, baseRef: 'main' })).toBe('moved');
+    expect(Object.keys(env.tips).sort()).toEqual(['main', 'wip']);
   });
 });
 
