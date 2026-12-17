@@ -132,7 +132,7 @@ export async function loadCodeGraph(
     const { data } = await octokit.rest.repos.downloadTarballArchive({ owner: repo.owner, repo: repo.repo, ref });
     const archive = Buffer.from(data as ArrayBuffer);
     // Tar adds a 512-byte header and up to 511 bytes of padding per entry, plus a few for folders.
-    const limit = totalBytes + (tree.tree.length + 16) * 1024;
+    const limit = totalBytes + (tree.tree.length + 16) * 2048;
     for (const entry of readTarGz(archive, (path) => bySha.has(path.slice(path.indexOf('/') + 1)), limit)) {
       const path = entry.path.slice(entry.path.indexOf('/') + 1);
       store(path, bySha.get(path)!, entry.content.toString('utf8'));
