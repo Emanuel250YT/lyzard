@@ -5,14 +5,18 @@ import { App } from 'octokit';
 import type { AppDeps } from '@/app/deps';
 import { registerHandlers } from '@/app/handlers';
 import { type ServerEnv, loadDotEnv, loadServerEnv } from '@/config/env';
+import { parseRepoConfig } from '@/config/repo-config';
 import { SpendBudget } from '@/core/budget';
 import { createLogger } from '@/core/logger';
 import { JobQueue } from '@/core/queue';
 import { StellarStateLedger } from '@/ledger/stellar';
 import { ensureReviewLabels } from '@/jobs/request';
 import { createLlmClient } from '@/llm/client';
+import { ProjectStore } from '@/project/store';
 import { RoutingMemory } from '@/routing/memory';
 import { ModelRouter } from '@/routing/model-router';
+import { GitHubWeb } from '@/web/github';
+import { type WebHandler, createWebApp } from '@/web/server';
 
 loadDotEnv();
 let env: ServerEnv;
@@ -67,10 +71,32 @@ const deps: AppDeps = {
 
 registerHandlers(app, deps);
 // Webhooks only: the App-level middleware would also mount OAuth routes, which need a client secret.
-const webhooks = createNodeMiddleware(app.webhooks, { path: '/api/github/webhooks' });
+const webhooksPath = '/api/github/webhooks';
+const webhooks = createNodeMiddleware(app.webhooks, { path: webhooksPath });
+
+const projects = new ProjectStore(join(env.LYZARD_DATA_DIR, 'projects'));
+const interrupted = projects.failInterrupted('Lyzard restarted while this review was running. Start it again.');
+if (interrupted > 0) logger.warn({ reports: interrupted }, 'marked interrupted project reviews as failed');
+
+let web: WebHandler | null = null;
+if (env.LYZARD_PUBLIC_URL && env.GITHUB_CLIENT_SECRET && appInfo?.client_id) {
+  const publicUrl = env.LYZARD_PUBLIC_URL.replace(/\/+$/, '');
+  web = createWebApp({
+    publicUrl,
+    secret: env.LYZARD_WEB_SECRET ?? env.stateSecret,
+    github: new GitHubWeb(app, appInfo.client_id, env.GITHUB_CLIENT_SECRET, `${publicUrl}/auth/callback`),
+    deps,
+    store: projects,
+    appSlug,
+    maxContextChars: parseRepoConfig('').config.project.max_context_chars,
+  });
+} else {
+  logger.info('web app off: set LYZARD_PUBLIC_URL and GITHUB_CLIENT_SECRET to turn it on');
+}
 
 const server = createServer((request, response) => {
-  if (request.method === 'GET' && (request.url === '/healthz' || request.url === '/')) {
+  const path = (request.url ?? '/').split('?')[0];
+  if (request.method === 'GET' && (path === '/healthz' || (path === '/' && !web))) {
     response.writeHead(200, { 'content-type': 'application/json' });
     response.end(
       JSON.stringify({
@@ -78,10 +104,15 @@ const server = createServer((request, response) => {
         app: appSlug,
         model: deps.router.mode,
         ledger: env.stellar ? { network: env.stellar.network, contract: env.stellar.contractId } : null,
+        web: web !== null,
         spentTodayUsd: Number(budget.spentToday.toFixed(4)),
         pendingJobs: deps.queue.size,
       }),
     );
+    return;
+  }
+  if (web && path !== webhooksPath) {
+    void web(request, response);
     return;
   }
   void webhooks(request, response).then((handled) => {
@@ -94,8 +125,8 @@ const server = createServer((request, response) => {
 
 server.listen(env.PORT, () => {
   logger.info(
-    { port: env.PORT, app: appSlug, model: deps.router.mode, tiers: env.tierModels, ledger: env.stellar?.network ?? 'none' },
-    'Lyzard is listening on /api/github/webhooks',
+    { port: env.PORT, app: appSlug, model: deps.router.mode, tiers: env.tierModels, ledger: env.stellar?.network ?? 'none', web: env.LYZARD_PUBLIC_URL ?? null },
+    `Lyzard is listening on ${webhooksPath}`,
   );
   void ensureReviewLabels(app, logger).catch((error: unknown) => logger.warn({ err: error }, 'review label sweep failed'));
 });

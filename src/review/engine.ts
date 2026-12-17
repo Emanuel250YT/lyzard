@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { RepoConfig } from '@/config/repo-config';
-import { containsSecret, defuseTags, promptAttribute, restoreTags } from '@/core/text';
+import { containsSecret, defuseTags, promptAttribute, restoreAttribute, restoreTags } from '@/core/text';
 import type { CheckResult, StoredFinding } from '@/dashboard/state';
 import { isRangeCommentable } from '@/diff/patch';
 import type { ContextDoc } from '@/github/repo-context';
@@ -122,7 +122,8 @@ export function normalizeReview(
   const findings: StoredFinding[] = [];
   let strayFindings = 0;
 
-  for (const raw of output.findings) {
+  for (const returned of output.findings) {
+    const raw = { ...returned, path: restoreAttribute(returned.path) };
     if (!context.included.has(raw.path)) {
       strayFindings += 1;
       continue;
@@ -180,7 +181,10 @@ export function normalizeReview(
 
   return {
     summary: output.summary,
-    walkthrough: output.walkthrough.filter((entry) => input.files.some((file) => file.path === entry.path)).slice(0, 25),
+    walkthrough: output.walkthrough
+      .map((entry) => ({ ...entry, path: restoreAttribute(entry.path) }))
+      .filter((entry) => input.files.some((file) => file.path === entry.path))
+      .slice(0, 25),
     findings: kept,
     resolvedIds,
     checks,

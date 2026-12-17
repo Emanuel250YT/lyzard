@@ -15,7 +15,7 @@ export const REVIEW_LABEL = {
 /** Repositories checked for the review label when Lyzard starts. */
 const MAX_LABEL_SWEEP = 500;
 
-export type ReviewRequestSource = 'label' | 'check-run' | 'checkbox';
+export type ReviewRequestSource = 'label' | 'check-run' | 'checkbox' | 'web';
 
 export interface ReviewRequest {
   requestedBy: string;
@@ -23,8 +23,9 @@ export interface ReviewRequest {
 }
 
 /**
- * A review requested from GitHub's web UI: the review label, the "Review again" button on the check
- * run, or the checkbox on the dashboard. Only collaborators with write access can trigger one.
+ * A review requested by hand: from GitHub's web UI (the review label, the "Review again" button on
+ * the check run, the checkbox on the dashboard) or from Lyzard's own web app. Only collaborators
+ * with write access can trigger one.
  */
 export async function requestManualReview(context: PrJobContext, request: ReviewRequest): Promise<void> {
   const { octokit, pr, deps } = context;

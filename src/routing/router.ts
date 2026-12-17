@@ -1,7 +1,7 @@
 import type { Effort } from '@/llm/client';
 import { type Tier, maxEffort, tierAbove, tierBelow, tierRank } from '@/llm/models';
 
-export type TaskKind = 'review' | 'ci' | 'chat';
+export type TaskKind = 'review' | 'ci' | 'chat' | 'project';
 export type TierChoice = 'auto' | Tier;
 export type EffortChoice = 'auto' | Effort;
 
@@ -20,7 +20,12 @@ export type RouteReason =
   | 'chat-question'
   | 'chat-question-large'
   | 'chat-change'
-  | 'chat-change-sensitive';
+  | 'chat-change-sensitive'
+  | 'project-small'
+  | 'project-review'
+  | 'project-part'
+  | 'project-part-sensitive'
+  | 'project-synthesis';
 
 /** Changes applied on top of the reason. */
 export type RouteAdjustment = 'learned' | 'budget' | 'capped' | 'escalated';
@@ -43,6 +48,11 @@ export interface TaskSignals {
   failures?: number;
   /** Chat: the message asks for a change rather than a question. */
   changeRequest?: boolean;
+  /**
+   * Project review: `single` reads the whole selection in one call; big projects are read in `part`s
+   * and merged by a `synthesis` call.
+   */
+  stage?: 'single' | 'part' | 'synthesis';
 }
 
 /** Per-task preferences from `.lyzard.yml`. */
@@ -123,10 +133,21 @@ function chatRoute(s: TaskSignals): BaseRoute {
   return { tier: 'balanced', effort: 'medium', reason: 'chat-question-large' };
 }
 
+function projectRoute(s: TaskSignals): BaseRoute {
+  if (s.stage === 'synthesis') return { tier: 'deep', effort: 'high', reason: 'project-synthesis' };
+  if (s.stage === 'part') {
+    if (s.sensitiveFiles > 0) return { tier: 'deep', effort: 'high', reason: 'project-part-sensitive' };
+    return { tier: 'balanced', effort: 'high', reason: 'project-part' };
+  }
+  if (s.contextChars <= 150_000 && s.sensitiveFiles === 0) return { tier: 'balanced', effort: 'high', reason: 'project-small' };
+  return { tier: 'deep', effort: 'high', reason: 'project-review' };
+}
+
 /** The tier and effort a task needs, from its signals alone. */
 export function baseRoute(signals: TaskSignals): BaseRoute {
   if (signals.task === 'review') return reviewRoute(signals);
   if (signals.task === 'ci') return ciRoute(signals);
+  if (signals.task === 'project') return projectRoute(signals);
   return chatRoute(signals);
 }
 
