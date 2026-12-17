@@ -1,0 +1,91 @@
+import { z } from 'zod';
+import { EditSchema, validateEdits } from '@/ci/engine';
+import { numberLines, truncate } from '@/core/text';
+import type { StoredFinding } from '@/dashboard/state';
+import type { SearchReplaceEdit } from '@/diff/edits';
+import { LANGUAGE_NAMES, type Language } from '@/i18n/messages';
+import type { LlmClient, ModelChoice, Usage } from '@/llm/client';
+import { CHAT_SYSTEM_PROMPT } from '@/llm/prompts';
+import type { PreparedContext } from '@/review/context';
+
+export const ChatOutputSchema = z.object({
+  reply: z.string().describe('Markdown reply to the request.'),
+  edits: z.array(EditSchema),
+  commit_message: z.string().nullable(),
+});
+
+export interface ChatThread {
+  path: string;
+  line: number | null;
+  diffHunk: string;
+  comments: Array<{ author: string; body: string }>;
+}
+
+export interface ChatInput {
+  title: string;
+  description: string;
+  diff: PreparedContext;
+  extraFiles: Map<string, string>;
+  thread: ChatThread | null;
+  findings: StoredFinding[];
+  request: { author: string; text: string };
+  canCommit: boolean;
+  language: Language;
+}
+
+export interface ChatResult {
+  reply: string;
+  edits: SearchReplaceEdit[];
+  commitMessage: string | null;
+  /** False when Claude proposed edits that do not match the files. */
+  editsValid: boolean;
+  usage: Usage;
+}
+
+export function buildChatPrompt(input: ChatInput): string {
+  const findings = input.findings.filter((finding) => finding.status === 'open');
+  const thread = input.thread
+    ? `<thread path="${input.thread.path}"${input.thread.line ? ` line="${input.thread.line}"` : ''}>\n<diff_hunk>\n${input.thread.diffHunk}\n</diff_hunk>\n${input.thread.comments
+        .map((comment) => `<comment author="${comment.author}">\n${truncate(comment.body, 4000)}\n</comment>`)
+        .join('\n')}\n</thread>`
+    : '';
+  const extra = [...input.extraFiles]
+    .map(([path, content]) => `<file path="${path}" note="line-numbered">\n${numberLines(content)}\n</file>`)
+    .join('\n\n');
+  return [
+    `<task>
+Reply to ${input.request.author}'s comment on this pull request. Write the reply in ${LANGUAGE_NAMES[input.language]}.
+${input.canCommit ? 'You may return edits; they will be pushed as a commit to the pull request branch.' : 'You cannot push commits here: return no edits, and if a change is wanted show it as a code block in the reply.'}
+</task>`,
+    `<pull_request>\n<title>${input.title}</title>\n<description>\n${truncate(input.description || '(empty)', 4000)}\n</description>\n</pull_request>`,
+    findings.length === 0
+      ? ''
+      : `<open_review_findings>\n${findings.map((finding) => `- ${finding.severity} ${finding.path}:${finding.startLine} ${finding.title}`).join('\n')}\n</open_review_findings>`,
+    thread,
+    input.diff.text,
+    extra,
+    `<request author="${input.request.author}">\n${input.request.text}\n</request>`,
+  ]
+    .filter((section) => section !== '')
+    .join('\n\n');
+}
+
+export async function runChat(llm: LlmClient, input: ChatInput, choice: ModelChoice): Promise<ChatResult> {
+  const { data, usage } = await llm.structured({
+    label: 'chat',
+    model: choice.model,
+    schema: ChatOutputSchema,
+    system: CHAT_SYSTEM_PROMPT,
+    prompt: buildChatPrompt(input),
+    effort: choice.effort,
+  });
+  const files = new Map([...input.diff.contents, ...input.extraFiles]);
+  const editsValid = data.edits.length === 0 || validateEdits(data.edits, files);
+  return {
+    reply: data.reply,
+    edits: editsValid ? data.edits : [],
+    commitMessage: data.commit_message,
+    editsValid,
+    usage,
+  };
+}

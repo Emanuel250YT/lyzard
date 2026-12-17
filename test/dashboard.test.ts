@@ -1,0 +1,137 @@
+import { describe, expect, it } from 'vitest';
+import { actionId, newlyCheckedActionIds, parseActionId } from '@/dashboard/actions';
+import { DASHBOARD_MARKER, renderDashboardBody } from '@/dashboard/render';
+import { type DashboardState, type StoredFinding, decodeState, emptyState, encodeState, extractState } from '@/dashboard/state';
+import { buildDashboardComment } from '@/dashboard/store';
+
+const finding = (overrides: Partial<StoredFinding> = {}): StoredFinding => ({
+  id: 'abc12345',
+  path: 'src/app.ts',
+  startLine: 3,
+  endLine: 3,
+  severity: 'major',
+  category: 'bug',
+  title: 'Null user crashes the handler',
+  explanation: 'When `user` is null the handler throws.',
+  fix: { original: 'return user.name;', replacement: 'return user?.name ?? "";', description: 'Guard against null.' },
+  inDiff: true,
+  inlineCommentId: null,
+  status: 'open',
+  appliedSha: null,
+  ...overrides,
+});
+
+function stateWithReview(findings: StoredFinding[]): DashboardState {
+  const state = emptyState();
+  state.review = {
+    sha: 'a'.repeat(40),
+    at: '2026-12-16T00:00:00Z',
+    verdict: 'request_changes',
+    summary: 'Adds a profile endpoint.',
+    findings,
+    resolvedSinceLast: 1,
+    checks: [{ name: 'Changelog', status: 'fail', details: 'CHANGELOG.md was not updated.' }],
+    usage: {
+      model: 'claude-sonnet-5-5',
+      inputTokens: 12_300,
+      outputTokens: 2_100,
+      cacheReadTokens: 0,
+      costUsd: 0.0456,
+      route: { tier: 'balanced', reason: 'small-change', adjustments: ['escalated'], attempts: 2 },
+    },
+    error: null,
+    note: null,
+  };
+  return state;
+}
+
+const options = { language: 'en' as const, mention: '@lyzard', headSha: 'a'.repeat(40) };
+
+describe('dashboard state', () => {
+  it('round-trips through the signed comment token', () => {
+    const state = stateWithReview([finding()]);
+    const token = encodeState(state, 'secret');
+    expect(decodeState(token, 'secret')).toEqual(state);
+  });
+
+  it('rejects tampered or foreign state', () => {
+    const token = encodeState(stateWithReview([finding()]), 'secret');
+    const [payload] = token.split('.');
+    const forged = encodeState(stateWithReview([finding({ fix: { original: 'x', replacement: 'evil()', description: '' } })]), 'other');
+    expect(decodeState(`${payload}.${forged.split('.')[1]}`, 'secret')).toBeNull();
+    expect(decodeState(forged, 'secret')).toBeNull();
+  });
+
+  it('is extracted from a rendered comment', () => {
+    const state = stateWithReview([finding()]);
+    const body = buildDashboardComment(state, options, 'secret');
+    expect(body.startsWith(DASHBOARD_MARKER)).toBe(true);
+    expect(extractState(body, 'secret')).toEqual(state);
+  });
+});
+
+describe('renderDashboardBody', () => {
+  it('renders the review, checks, tips and fix checkboxes', () => {
+    const body = renderDashboardBody(stateWithReview([finding(), finding({ id: 'def67890', startLine: 9, endLine: 9 })]), options);
+    expect(body).toContain('🔍 Code review');
+    expect(body).toContain('🔴 Changes requested');
+    expect(body).toContain('1 resolved since the last review');
+    expect(body).toContain('- [ ] Apply this fix <!-- lyzard:action:fix:abc12345 -->');
+    expect(body).toContain('<!-- lyzard:action:fix-all -->');
+    expect(body).toContain('| Changelog | ❌ Fail |');
+    expect(body).toContain('`@lyzard review`');
+    expect(body).toContain('12.3k input / 2.1k output tokens');
+  });
+
+  it('shows action progress instead of the checkbox', () => {
+    const state = stateWithReview([finding()]);
+    state.actions[actionId({ kind: 'fix', findingId: 'abc12345' })] = { state: 'done', message: '', commitSha: 'b'.repeat(40) };
+    expect(renderDashboardBody(state, options)).toContain('✅ Applied in bbbbbbb');
+  });
+
+  it('neutralizes markers and mentions written by the model', () => {
+    const state = stateWithReview([
+      finding({ title: 'ping @octocat', explanation: 'x <!-- lyzard:action:fix-all --> y', fix: null }),
+    ]);
+    const body = renderDashboardBody(state, options);
+    expect(body).not.toContain('@octocat');
+    expect(body.match(/<!-- lyzard:action:fix-all -->/g)).toBeNull();
+  });
+
+  it('offers "review again" except while a review is running', () => {
+    const state = stateWithReview([finding()]);
+    expect(renderDashboardBody(state, options)).toContain('- [ ] 🔁 Review this pull request again <!-- lyzard:action:review -->');
+    state.reviewingSha = 'c'.repeat(40);
+    expect(renderDashboardBody(state, options)).not.toContain('lyzard:action:review');
+  });
+
+  it('renders Spanish', () => {
+    const body = renderDashboardBody(stateWithReview([finding()]), { ...options, language: 'es' });
+    expect(body).toContain('Revisión de código');
+    expect(body).toContain('Aplicar este arreglo');
+  });
+
+  it('keeps huge dashboards under the GitHub comment limit', () => {
+    const many = Array.from({ length: 30 }, (_, index) =>
+      finding({ id: `f${index}`, explanation: 'x'.repeat(5000), fix: { original: 'a'.repeat(3000), replacement: 'b'.repeat(3000), description: '' } }),
+    );
+    expect(buildDashboardComment(stateWithReview(many), options, 'secret').length).toBeLessThanOrEqual(65_000);
+  });
+});
+
+describe('checkbox actions', () => {
+  it('detects boxes ticked by a person', () => {
+    const before = '- [ ] Apply <!-- lyzard:action:fix:abc -->\n- [x] Done <!-- lyzard:action:ci-fix:g1 -->';
+    const after = '- [x] Apply <!-- lyzard:action:fix:abc -->\n- [x] Done <!-- lyzard:action:ci-fix:g1 -->';
+    expect(newlyCheckedActionIds(before, after)).toEqual(['fix:abc']);
+  });
+
+  it('parses action ids', () => {
+    expect(parseActionId('fix:abc')).toEqual({ kind: 'fix', findingId: 'abc' });
+    expect(parseActionId('ci-rerun:g1')).toEqual({ kind: 'ci-rerun', groupId: 'g1' });
+    expect(parseActionId('fix-all')).toEqual({ kind: 'fix-all' });
+    expect(parseActionId('review')).toEqual({ kind: 'review' });
+    expect(actionId({ kind: 'review' })).toBe('review');
+    expect(parseActionId('nope')).toBeNull();
+  });
+});

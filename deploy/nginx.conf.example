@@ -1,0 +1,27 @@
+# Reverse proxy for Lyzard. Replace lyzard.example.com and the certificate paths.
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name lyzard.example.com;
+
+    ssl_certificate     /etc/ssl/certs/lyzard.example.com.pem;
+    ssl_certificate_key /etc/ssl/private/lyzard.example.com.key;
+
+    # GitHub webhook payloads can be up to 25 MB.
+    client_max_body_size 25m;
+
+    location = /api/github/webhooks {
+        proxy_pass http://127.0.0.1:3710;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_read_timeout 30s;
+    }
+
+    location = /healthz {
+        proxy_pass http://127.0.0.1:3710;
+    }
+
+    location / {
+        return 404;
+    }
+}

@@ -1,0 +1,47 @@
+{
+  "name": "lyzard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lyzard: an AI code review GitHub App powered by Claude",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "node dist/main.js",
+    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node22 --packages=external --sourcemap --outfile=dist/main.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run build",
+    "setup": "tsx scripts/setup-app.ts",
+    "review:local": "tsx scripts/review-local.ts",
+    "contract:build": "stellar contract build --manifest-path contracts/pr-state/Cargo.toml",
+    "contract:test": "cargo test --manifest-path contracts/pr-state/Cargo.toml",
+    "ledger:deploy": "tsx scripts/deploy-ledger.ts",
+    "ledger:check": "tsx scripts/ledger-check.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0",
+    "@octokit/webhooks": "^14.4.0",
+    "@stellar/stellar-sdk": "^17.5.0",
+    "octokit": "^5.0.7",
+    "picomatch": "^4.0.7",
+    "pino": "^10.4.0",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "@types/picomatch": "^4.0.3",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "tsx": "^4.23.16",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,12 @@
+services:
+  lyzard:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PORT: "3710"
+    ports:
+      - "127.0.0.1:3710:3710"
+    volumes:
+      - ./data:/app/data
+    stop_grace_period: 2m

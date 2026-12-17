@@ -1,0 +1,145 @@
+import Anthropic from '@anthropic-ai/sdk';
+import type { SpendBudget } from '@/core/budget';
+import type { Logger } from '@/core/logger';
+import {
+  LlmInvalidOutputError,
+  LlmRefusalError,
+  LlmTruncatedError,
+  type ModelChoice,
+  type Usage,
+} from '@/llm/client';
+import type { RoutingMemory } from '@/routing/memory';
+import {
+  type Route,
+  type RoutePreferences,
+  type RouterSettings,
+  type TaskSignals,
+  alternateRoute,
+  chooseRoute,
+  escalateRoute,
+} from '@/routing/router';
+
+export interface RoutedTask<T> {
+  /** Runs the task once with the given model and effort. */
+  attempt: (choice: ModelChoice) => Promise<T>;
+  usageOf: (result: T) => Usage;
+  /** Why a result is not good enough (so a stronger model retries), or null when it is fine. */
+  check?: (result: T) => string | null;
+}
+
+export interface RoutedResult<T> {
+  result: T;
+  /** Totals across every attempt, with the final model and how it was chosen. */
+  usage: Usage;
+}
+
+/** Errors a stronger model can plausibly fix. */
+function isQualityFailure(error: unknown): error is LlmInvalidOutputError | LlmTruncatedError | LlmRefusalError {
+  return error instanceof LlmInvalidOutputError || error instanceof LlmTruncatedError || error instanceof LlmRefusalError;
+}
+
+/** Overloaded or failing model: another tier may answer. */
+function isUnavailable(error: unknown): boolean {
+  return error instanceof Anthropic.InternalServerError;
+}
+
+function addUsage(total: Usage | null, usage: Usage | undefined): Usage | null {
+  if (!usage) return total;
+  if (!total) return { ...usage };
+  return {
+    model: usage.model,
+    inputTokens: total.inputTokens + usage.inputTokens,
+    outputTokens: total.outputTokens + usage.outputTokens,
+    cacheReadTokens: total.cacheReadTokens + usage.cacheReadTokens,
+    costUsd: total.costUsd + usage.costUsd,
+  };
+}
+
+/**
+ * Picks a model per task (see `chooseRoute`), checks the result, and retries on a stronger model
+ * when the answer is malformed, cut off, refused or fails a task-specific check. Every escalation
+ * is remembered per repository, so tasks that keep outgrowing the cheaper model start higher.
+ */
+export class ModelRouter {
+  constructor(
+    readonly settings: RouterSettings,
+    private readonly memory: RoutingMemory | null,
+    private readonly budget: SpendBudget | null,
+    private readonly logger: Logger,
+  ) {}
+
+  get mode(): string {
+    return this.settings.pinnedModel ?? 'auto';
+  }
+
+  route(repository: string, signals: TaskSignals, preferences: RoutePreferences): Route {
+    const learnedFloor = this.memory?.floor(repository, signals.task) ?? null;
+    return chooseRoute(signals, preferences, this.settings, {
+      budgetPressure: this.budget?.pressure() ?? 0,
+      learnedFloor,
+    });
+  }
+
+  async run<T>(
+    repository: string,
+    signals: TaskSignals,
+    preferences: RoutePreferences,
+    task: RoutedTask<T>,
+  ): Promise<RoutedResult<T>> {
+    const first = this.route(repository, signals, preferences);
+    const log = this.logger.child({ repository, task: signals.task });
+    log.info({ model: first.model, effort: first.effort, reason: first.reason, adjustments: first.adjustments }, 'routing');
+
+    let route = first;
+    let total: Usage | null = null;
+    let attempts = 0;
+    let qualityEscalation = false;
+
+    for (;;) {
+      attempts += 1;
+      let result: T;
+      try {
+        result = await task.attempt({ model: route.model, effort: route.effort });
+      } catch (error) {
+        total = addUsage(total, isQualityFailure(error) ? error.usage : undefined);
+        const next = isQualityFailure(error)
+          ? escalateRoute(route, preferences, this.settings)
+          : isUnavailable(error)
+            ? alternateRoute(route, preferences, this.settings)
+            : null;
+        if (isQualityFailure(error)) qualityEscalation = true;
+        if (!next) {
+          if (qualityEscalation) this.remember(repository, signals, first, true);
+          throw error;
+        }
+        log.warn({ from: route.model, to: next.model, err: (error as Error).message }, 'routing: retrying on another model');
+        route = next;
+        continue;
+      }
+
+      total = addUsage(total, task.usageOf(result))!;
+      const problem = task.check?.(result) ?? null;
+      const next = problem ? escalateRoute(route, preferences, this.settings) : null;
+      if (problem) qualityEscalation = true;
+      if (next) {
+        log.warn({ from: route.model, to: next.model, problem }, 'routing: result failed its check, escalating');
+        route = next;
+        continue;
+      }
+
+      this.remember(repository, signals, first, qualityEscalation);
+      return {
+        result,
+        usage: {
+          ...total,
+          route: { tier: route.tier, reason: route.reason, adjustments: route.adjustments, attempts },
+        },
+      };
+    }
+  }
+
+  private remember(repository: string, signals: TaskSignals, first: Route, escalated: boolean): void {
+    if (first.locked) return;
+    this.memory?.record(repository, signals.task, first.tier, escalated);
+  }
+}
