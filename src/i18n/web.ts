@@ -62,7 +62,7 @@ export interface WebMessages {
 
 const en: WebMessages = {
   htmlLang: 'en',
-  tagline: 'Claude reviews your pull requests and whole projects, on the repositories where Lyzard is installed.',
+  tagline: 'Lyzard reviews your pull requests and whole projects, on the repositories where it is installed.',
   signIn: 'Sign in with GitHub',
   signInNote: 'Lyzard only sees repositories where its GitHub App is installed, and only the ones you can already open.',
   signOut: 'Sign out',
@@ -147,7 +147,7 @@ const en: WebMessages = {
 
 const es: WebMessages = {
   htmlLang: 'es',
-  tagline: 'Claude revisa tus pull requests y proyectos completos, en los repositorios donde está instalado Lyzard.',
+  tagline: 'Lyzard revisa tus pull requests y proyectos completos, en los repositorios donde está instalado.',
   signIn: 'Entrar con GitHub',
   signInNote: 'Lyzard solo ve los repositorios donde está instalada su GitHub App, y solo los que ya podés abrir.',
   signOut: 'Salir',

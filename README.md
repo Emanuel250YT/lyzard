@@ -75,6 +75,9 @@ You need Node.js 22.12+, a Claude API key and a server reachable over HTTPS.
    For mainnet: `STELLAR_DEPLOYER_SECRET=S… STELLAR_RPC_URL=https://… npm run ledger:deploy -- --network mainnet --admin G…`
    (the admin is an account you keep offline; it can rotate the writer and upgrade the contract).
 
+   To deploy, administer and write from one wallet you already have: `STELLAR_DEPLOYER_SECRET=S… npm run ledger:deploy -- --writer deployer`
+   (its secret then goes to `.env` as `STELLAR_WRITER_SECRET` and pays every record's fee).
+
 3. **Create the GitHub App.** This opens a local page that registers the app through GitHub's manifest
    flow and writes `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY` and `GITHUB_WEBHOOK_SECRET` into `.env`:
 
