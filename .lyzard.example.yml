@@ -59,6 +59,10 @@ merge:
   hold_on: [critical, major, minor, nit] # open findings of these severities keep the PR open (default: all)
   hold_label: lyzard-hold # never merge PRs with this label automatically
 
+cleanup:
+  merged_branches: false # delete the branch of every merged PR (merged by Lyzard or by hand) and sweep old merged branches daily;
+  # never the default branch, protected branches, branches with commits after the merge or with another open PR
+
 dashboard:
   reposition: true # move the dashboard to the bottom after a push when it got buried
 

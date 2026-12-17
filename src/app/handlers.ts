@@ -8,6 +8,7 @@ import { hasWriteAccess } from '@/github/permissions';
 import { loadRepoConfig } from '@/github/repo-context';
 import { type Octokit, type PrRef, prKey } from '@/github/types';
 import { runDashboardActions } from '@/jobs/actions';
+import { deleteMergedBranch, sweepRepository } from '@/jobs/branches';
 import { analyzeCiFailures } from '@/jobs/ci';
 import { autoMerge } from '@/jobs/merge';
 import { handleMention } from '@/jobs/mention';
@@ -70,7 +71,26 @@ export function registerHandlers(app: App, deps: AppDeps): void {
     if (!payload.pull_request.merged) return;
     const owner = payload.repository.owner.login;
     const repo = payload.repository.name;
-    const { config } = await loadRepoConfig(octokit, { owner, repo }, payload.repository.default_branch);
+    const defaultBranch = payload.repository.default_branch;
+    const { config } = await loadRepoConfig(octokit, { owner, repo }, defaultBranch);
+
+    // `cleanup.merged_branches`: delete the branch of a pull request merged by hand too (Lyzard's own
+    // merges delete it already), then catch up on branches merged before, once a day at most.
+    const head = payload.pull_request.head;
+    if (config.cleanup.merged_branches && head.repo?.full_name === payload.repository.full_name) {
+      const branch = { headRef: head.ref, headSha: head.sha, baseRef: payload.pull_request.base.ref };
+      const log = deps.logger.child({ repo: `${owner}/${repo}`, job: 'branches' });
+      deps.queue.enqueue(
+        `${owner}/${repo}#branches`.toLowerCase(),
+        async () => {
+          const result = await deleteMergedBranch(octokit, { owner, repo }, defaultBranch, branch);
+          log.info({ branch: branch.headRef, result }, 'merged branch cleanup');
+          await sweepRepository(octokit, { owner, repo }, defaultBranch, log, config);
+        },
+        `delete:${branch.headRef}`,
+      );
+    }
+
     if (!config.merge.auto) return;
     const { data: pulls } = await octokit.rest.pulls.list({ owner, repo, state: 'open', per_page: MAX_MERGE_FOLLOW_UPS });
     for (const pull of pulls) scheduleMerge(octokit, { owner, repo, number: pull.number });
