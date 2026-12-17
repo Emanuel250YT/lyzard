@@ -140,7 +140,7 @@ export function createWebApp(options: WebAppOptions): WebHandler {
 
   async function anchorCheck(report: ProjectReport): Promise<AnchorCheck> {
     if (report.status !== 'done' || !report.result) return null;
-    if (!deps.ledger || !report.anchor) return 'unrecorded';
+    if (!deps.ledger) return 'unrecorded';
     // Keyed by the digest too: a report changed on disk is checked again at once.
     const digest = reportDigest(report);
     const cacheKey = `${report.owner}/${report.repo}@${report.id}:${digest}`.toLowerCase();
@@ -287,13 +287,13 @@ export function createWebApp(options: WebAppOptions): WebHandler {
           fail(400, m.notFound);
           return;
         }
+        const octokit = await github.installation(repo);
         const running = store.active(repo.owner, repo.name);
         if (running) {
           redirect(response, withNotice(`${repoPath(repo)}/reports/${running.id}`, 'project-running'));
           return;
         }
         const report = store.create({ owner: repo.owner, repo: repo.name, branch, requestedBy: session.login, language });
-        const octokit = await github.installation(repo);
         deps.queue.enqueue(`project:${repo.owner}/${repo.name}`.toLowerCase(), () => runProject(octokit, report));
         log.info({ user: session.login, repo: `${repo.owner}/${repo.name}`, branch, report: report.id }, 'project review requested');
         redirect(response, `${repoPath(repo)}/reports/${report.id}`);

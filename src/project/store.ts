@@ -151,9 +151,11 @@ export class ProjectStore {
   failInterrupted(message: string): number {
     if (!existsSync(this.root)) return 0;
     let count = 0;
-    for (const owner of readdirSync(this.root)) {
-      for (const repo of readdirSync(join(this.root, owner))) {
-        for (const report of this.list(owner, repo)) {
+    for (const owner of readdirSync(this.root, { withFileTypes: true })) {
+      if (!owner.isDirectory()) continue;
+      for (const repo of readdirSync(join(this.root, owner.name), { withFileTypes: true })) {
+        if (!repo.isDirectory()) continue;
+        for (const report of this.list(owner.name, repo.name)) {
           if (report.status !== 'queued' && report.status !== 'running') continue;
           this.save({ ...report, status: 'failed', progress: null, error: message, finishedAt: new Date().toISOString() });
           count += 1;

@@ -131,7 +131,7 @@ export class GitHubWeb implements WebGitHub {
 
   async branches(repo: WebRepo): Promise<string[]> {
     const octokit = await this.installation(repo);
-    const { data } = await octokit.rest.repos.listBranches({ owner: repo.owner, repo: repo.name, per_page: 100 });
+    const data = await octokit.paginate(octokit.rest.repos.listBranches, { owner: repo.owner, repo: repo.name, per_page: 100 });
     const names = data.map((branch) => branch.name);
     // The default branch first, the rest alphabetically.
     return [repo.defaultBranch, ...names.filter((name) => name !== repo.defaultBranch).sort()];
