@@ -58,14 +58,14 @@ export class LlmRefusalError extends Error {
     readonly category: string | null,
     readonly usage?: Usage,
   ) {
-    super(`Claude declined the request${category ? ` (${category})` : ''}`);
+    super(`The model declined the request${category ? ` (${category})` : ''}`);
     this.name = 'LlmRefusalError';
   }
 }
 
 export class LlmTruncatedError extends Error {
   constructor(readonly usage?: Usage) {
-    super('Claude ran out of output tokens before finishing');
+    super('The answer ran out of output tokens before finishing');
     this.name = 'LlmTruncatedError';
   }
 }
@@ -75,7 +75,7 @@ export class LlmInvalidOutputError extends Error {
     detail: string,
     readonly usage?: Usage,
   ) {
-    super(`Claude returned output that does not match the expected format: ${detail}`);
+    super(`The answer does not match the expected format: ${detail}`);
     this.name = 'LlmInvalidOutputError';
   }
 }
@@ -142,7 +142,7 @@ export function createLlmClient(options: LlmClientOptions): LlmClient {
         ],
         output_config: {
           effort: request.effort,
-          format: betaZodOutputFormat(request.schema),
+          format: outputFormat(request.schema),
         },
       });
       const message = await stream.finalMessage();
@@ -193,15 +193,26 @@ export function createLlmClient(options: LlmClientOptions): LlmClient {
   };
 }
 
-/** One line a human can read, for dashboards and replies. */
+/**
+ * The JSON schema for structured outputs, without the SDK's parser. With a parser the SDK parses the
+ * answer inside the stream and throws a generic error on bad JSON, losing the usage and hiding the
+ * failure from the router. Lyzard parses it itself (`LlmInvalidOutputError`), so a malformed answer
+ * is billed, logged and retried.
+ */
+export function outputFormat<S extends z.ZodType>(schema: S): { type: 'json_schema'; schema: Record<string, unknown> } {
+  const { schema: jsonSchema } = betaZodOutputFormat(schema);
+  return { type: 'json_schema', schema: jsonSchema };
+}
+
+/** One line a human can read, for dashboards and replies. It never names the model or its maker. */
 export function describeLlmError(error: unknown): string {
   if (error instanceof BudgetExceededError) return error.message;
   if (error instanceof LlmRefusalError) return error.message;
   if (error instanceof LlmTruncatedError) return error.message;
-  if (error instanceof LlmInvalidOutputError) return 'Claude returned an unexpected format';
-  if (error instanceof Anthropic.AuthenticationError) return 'The Claude API key is invalid';
-  if (error instanceof Anthropic.PermissionDeniedError) return 'The Claude API key has no access to this model';
-  if (error instanceof Anthropic.RateLimitError) return 'Claude rate limit reached, try again later';
-  if (error instanceof Anthropic.APIError) return `Claude API error ${error.status ?? ''}`.trim();
+  if (error instanceof LlmInvalidOutputError) return 'The answer came back in an unexpected format twice; try again';
+  if (error instanceof Anthropic.AuthenticationError) return 'The API key is invalid';
+  if (error instanceof Anthropic.PermissionDeniedError) return 'The API key has no access to this model';
+  if (error instanceof Anthropic.RateLimitError) return 'Rate limit reached, try again later';
+  if (error instanceof Anthropic.APIError) return `API error ${error.status ?? ''}`.trim();
   return 'Unexpected error';
 }
