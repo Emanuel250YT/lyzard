@@ -1,0 +1,3 @@
+# Lyzard reviews its own pull requests. Every option is in .lyzard.example.yml.
+merge:
+  auto: true # merge once the review holds nothing back and every check passed, then delete the branch

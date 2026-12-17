@@ -40,6 +40,13 @@ routing:
   max_tier: deep # fast | balanced | deep — the most expensive tier this repository may use, escalations included
   sensitive_paths: ["src/billing/**"] # extra paths whose changes always get the deepest review
 
+merge:
+  auto: false # merge once the review holds nothing back and every check passed, then delete the branch
+  method: merge # merge | squash | rebase
+  delete_branch: true
+  hold_on: [critical, major] # open findings of these severities keep the PR open
+  hold_label: lyzard-hold # never merge PRs with this label automatically
+
 dashboard:
   reposition: true # move the dashboard to the bottom after a push when it got buried
 

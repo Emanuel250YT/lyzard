@@ -62,6 +62,14 @@ export interface RecordedRequest {
 
 type Handler = (request: RecordedRequest, url: URL) => unknown;
 
+/** Return one from a `FakeGitHub` route to answer with an error status. */
+export class FakeStatus {
+  constructor(
+    readonly status: number,
+    readonly message: string,
+  ) {}
+}
+
 /**
  * A tiny in-memory GitHub REST/GraphQL API. Routes are "METHOD /path" with `:param` segments;
  * returning `undefined` from a handler means 404.
@@ -94,10 +102,14 @@ export class FakeGitHub {
     this.requests.push(request);
     const route = this.routes.find((candidate) => candidate.method === method && candidate.pattern.test(request.path));
     const result = route ? route.handler(request, url) : undefined;
-    if (result === undefined) {
-      return new Response(JSON.stringify({ message: 'Not Found' }), { status: 404, headers: { 'content-type': 'application/json' } });
-    }
-    return new Response(JSON.stringify(result), { status: 200, headers: { 'content-type': 'application/json' } });
+    // Real responses carry their URL; octokit's paginator reads it.
+    const respond = (body: unknown, status: number): Response =>
+      Object.defineProperty(new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }), 'url', {
+        value: url.href,
+      });
+    if (result === undefined) return respond({ message: 'Not Found' }, 404);
+    if (result instanceof FakeStatus) return respond({ message: result.message }, result.status);
+    return respond(result, 200);
   };
 
   sent(method: string, pathPart: string): RecordedRequest[] {

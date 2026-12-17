@@ -5,15 +5,23 @@ import { newlyCheckedActionIds } from '@/dashboard/actions';
 import { DASHBOARD_MARKER } from '@/dashboard/render';
 import { CHECK_NAME, REVIEW_AGAIN_ACTION } from '@/github/checks';
 import { hasWriteAccess } from '@/github/permissions';
+import { loadRepoConfig } from '@/github/repo-context';
 import { type Octokit, type PrRef, prKey } from '@/github/types';
 import { runDashboardActions } from '@/jobs/actions';
 import { analyzeCiFailures } from '@/jobs/ci';
+import { autoMerge } from '@/jobs/merge';
 import { handleMention } from '@/jobs/mention';
 import { REVIEW_LABEL, type ReviewRequest, ensureReviewLabel, requestManualReview } from '@/jobs/request';
 import { reviewPullRequest } from '@/jobs/review';
 
 /** Wait for sibling workflows to finish before analyzing CI, so one analysis covers them all. */
 const CI_DEBOUNCE_MS = 30_000;
+
+/** Let a burst of check results settle before trying an automatic merge. */
+const MERGE_DEBOUNCE_MS = 20_000;
+
+/** Open pull requests reconsidered for an automatic merge after another one merges. */
+const MAX_MERGE_FOLLOW_UPS = 30;
 
 interface Sender {
   login: string;
@@ -30,16 +38,43 @@ async function pullRequestsForSha(octokit: Octokit, owner: string, repo: string,
 export function registerHandlers(app: App, deps: AppDeps): void {
   const job = (octokit: Octokit, pr: PrRef): PrJobContext => ({ octokit, pr, deps });
   // Manual requests coalesce among themselves, never with automatic reviews (which may skip).
-  const requestReview = (octokit: Octokit, pr: PrRef, request: ReviewRequest): void =>
+  // Automatic merges (`merge.auto`) are tried after anything that can make a pull request ready:
+  // a review, a passing check, a removed label, another merge. Jobs of one pull request run in order,
+  // so an attempt scheduled with a review runs after it.
+  const scheduleMerge = (octokit: Octokit, pr: PrRef): void =>
+    deps.queue.enqueueDebounced(prKey(pr), 'merge', MERGE_DEBOUNCE_MS, async () => {
+      await autoMerge(job(octokit, pr));
+    });
+  const requestReview = (octokit: Octokit, pr: PrRef, request: ReviewRequest): void => {
     deps.queue.enqueue(prKey(pr), () => requestManualReview(job(octokit, pr), request), 'manual-review');
+    scheduleMerge(octokit, pr);
+  };
 
   app.webhooks.on(
     ['pull_request.opened', 'pull_request.reopened', 'pull_request.synchronize', 'pull_request.ready_for_review'],
     ({ octokit, payload }) => {
       const pr = { owner: payload.repository.owner.login, repo: payload.repository.name, number: payload.pull_request.number };
       deps.queue.enqueue(prKey(pr), () => reviewPullRequest(job(octokit, pr), 'auto'), 'review');
+      scheduleMerge(octokit, pr);
     },
   );
+
+  // Removing the hold label (or any other) may make a pull request ready to merge.
+  app.webhooks.on('pull_request.unlabeled', ({ octokit, payload }) => {
+    if (isBot(payload.sender)) return;
+    scheduleMerge(octokit, { owner: payload.repository.owner.login, repo: payload.repository.name, number: payload.pull_request.number });
+  });
+
+  // After a merge, the other open pull requests may be ready too (stacked ones just got a new base).
+  app.webhooks.on('pull_request.closed', async ({ octokit, payload }) => {
+    if (!payload.pull_request.merged) return;
+    const owner = payload.repository.owner.login;
+    const repo = payload.repository.name;
+    const { config } = await loadRepoConfig(octokit, { owner, repo }, payload.repository.default_branch);
+    if (!config.merge.auto) return;
+    const { data: pulls } = await octokit.rest.pulls.list({ owner, repo, state: 'open', per_page: MAX_MERGE_FOLLOW_UPS });
+    for (const pull of pulls) scheduleMerge(octokit, { owner, repo, number: pull.number });
+  });
 
   // The review label, added from the pull request's sidebar.
   app.webhooks.on('pull_request.labeled', ({ octokit, payload }) => {
@@ -138,13 +173,19 @@ export function registerHandlers(app: App, deps: AppDeps): void {
 
   app.webhooks.on('workflow_run.completed', async ({ octokit, payload }) => {
     const run = payload.workflow_run;
-    if (!['failure', 'timed_out', 'startup_failure'].includes(run.conclusion ?? '')) return;
+    const failed = ['failure', 'timed_out', 'startup_failure'].includes(run.conclusion ?? '');
+    const passed = run.conclusion === 'success';
+    if (!failed && !passed) return;
     const owner = payload.repository.owner.login;
     const repo = payload.repository.name;
     let numbers = (run.pull_requests ?? []).flatMap((pull) => (pull ? [pull.number] : []));
     if (numbers.length === 0) numbers = await pullRequestsForSha(octokit, owner, repo, run.head_sha);
     for (const number of numbers) {
       const pr = { owner, repo, number };
+      if (passed) {
+        scheduleMerge(octokit, pr);
+        continue;
+      }
       deps.queue.enqueueDebounced(prKey(pr), 'ci', CI_DEBOUNCE_MS, async () => {
         await analyzeCiFailures(job(octokit, pr), { force: false, applyFix: false });
       });
@@ -155,13 +196,21 @@ export function registerHandlers(app: App, deps: AppDeps): void {
   app.webhooks.on('check_run.completed', async ({ octokit, payload }) => {
     const run = payload.check_run;
     const slug = run.app?.slug;
-    if (!['failure', 'timed_out'].includes(run.conclusion ?? '') || slug === 'github-actions' || slug === deps.appSlug) return;
+    // GitHub Actions results arrive as `workflow_run` above.
+    if (slug === 'github-actions') return;
+    const failed = ['failure', 'timed_out'].includes(run.conclusion ?? '') && slug !== deps.appSlug;
+    const passed = run.conclusion === 'success';
+    if (!failed && !passed) return;
     const owner = payload.repository.owner.login;
     const repo = payload.repository.name;
     let numbers = run.pull_requests.map((pull) => pull.number);
     if (numbers.length === 0) numbers = await pullRequestsForSha(octokit, owner, repo, run.head_sha);
     for (const number of numbers) {
       const pr = { owner, repo, number };
+      if (passed) {
+        scheduleMerge(octokit, pr);
+        continue;
+      }
       deps.queue.enqueueDebounced(prKey(pr), 'ci', CI_DEBOUNCE_MS, async () => {
         await analyzeCiFailures(job(octokit, pr), { force: false, applyFix: false });
       });

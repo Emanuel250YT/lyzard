@@ -1,4 +1,4 @@
-import { CONFIG_PATHS, RULES_DIR, type RepoConfig, parseRepoConfig } from '@/config/repo-config';
+import { CONFIG_PATHS, type ParsedRepoConfig, RULES_DIR, type RepoConfig, parseRepoConfig } from '@/config/repo-config';
 import { truncate } from '@/core/text';
 import { getFileText, listDirectory } from '@/github/files';
 import type { Octokit, RepoRef } from '@/github/types';
@@ -23,13 +23,17 @@ const MAX_DOC_CHARS = 20_000;
  * Reads configuration and guidelines from the default branch, never from the pull request: a PR
  * must not be able to switch off its own review or rewrite the rules it is judged by.
  */
-export async function loadRepoContext(octokit: Octokit, repo: RepoRef, defaultBranch: string): Promise<RepoContext> {
-  let configText: string | null = null;
+/** Only `.lyzard.yml`, from the default branch: for jobs that need no rules or docs. */
+export async function loadRepoConfig(octokit: Octokit, repo: RepoRef, defaultBranch: string): Promise<ParsedRepoConfig> {
   for (const path of CONFIG_PATHS) {
-    configText = await getFileText(octokit, repo, path, defaultBranch);
-    if (configText !== null) break;
+    const text = await getFileText(octokit, repo, path, defaultBranch);
+    if (text !== null) return parseRepoConfig(text);
   }
-  const { config, error } = parseRepoConfig(configText);
+  return parseRepoConfig(null);
+}
+
+export async function loadRepoContext(octokit: Octokit, repo: RepoRef, defaultBranch: string): Promise<RepoContext> {
+  const { config, error } = await loadRepoConfig(octokit, repo, defaultBranch);
 
   const rules: ContextDoc[] = [];
   const ruleFiles = (await listDirectory(octokit, repo, RULES_DIR, defaultBranch))

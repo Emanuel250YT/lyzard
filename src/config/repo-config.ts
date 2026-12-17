@@ -68,6 +68,22 @@ export const RepoConfigSchema = z
         sensitive_paths: z.array(z.string()).default([]),
       })
       .prefault({}),
+    merge: z
+      .object({
+        /**
+         * Merge the pull request once Lyzard's review of its head commit holds nothing back and every
+         * check passed. Only same-repository pull requests by collaborators with write access.
+         */
+        auto: z.boolean().default(false),
+        method: z.enum(['merge', 'squash', 'rebase']).default('merge'),
+        /** Delete the head branch after merging (never the default branch). */
+        delete_branch: z.boolean().default(true),
+        /** Open finding severities that keep a pull request from being merged automatically. */
+        hold_on: z.array(SeveritySchema).default(['critical', 'major']),
+        /** Pull requests with this label are never merged automatically. */
+        hold_label: z.string().min(1).default('lyzard-hold'),
+      })
+      .prefault({}),
     dashboard: z
       .object({
         /** Move the dashboard comment to the bottom after a new push when it got buried. */
