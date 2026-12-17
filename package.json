@@ -18,7 +18,7 @@
     "check": "npm run typecheck && npm run lint && npm run test && npm run build",
     "setup": "tsx scripts/setup-app.ts",
     "review:local": "tsx scripts/review-local.ts",
-    "contract:build": "stellar contract build --manifest-path contracts/pr-state/Cargo.toml",
+    "contract:build": "stellar contract build --optimize --manifest-path contracts/pr-state/Cargo.toml",
     "contract:test": "cargo test --manifest-path contracts/pr-state/Cargo.toml",
     "ledger:deploy": "tsx scripts/deploy-ledger.ts",
     "ledger:check": "tsx scripts/ledger-check.ts"

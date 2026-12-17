@@ -4,6 +4,7 @@
  *   npm run ledger:deploy                                  # testnet, accounts funded by friendbot
  *   npm run ledger:deploy -- --network mainnet --admin G…  # needs STELLAR_DEPLOYER_SECRET and STELLAR_RPC_URL
  *   STELLAR_DEPLOYER_SECRET=S… npm run ledger:deploy -- --writer deployer  # one wallet deploys, administers and writes
+ *   … --save-to .env.mainnet   # save the settings there instead of .env (Lyzard keeps its current ledger)
  *
  * Creates a fresh writer account for the bot (its secret goes to `.env` as STELLAR_WRITER_SECRET),
  * unless `--writer deployer` makes the deploying account the writer too. On testnet the deployer is
@@ -39,6 +40,7 @@ const { values } = parseArgs({
     wasm: { type: 'string', default: WASM_PATH },
     'writer-xlm': { type: 'string', default: '5' },
     writer: { type: 'string' },
+    'save-to': { type: 'string', default: '.env' },
   },
 });
 
@@ -148,8 +150,8 @@ const created = await submit(
 const contractId = created.returnValue ? String(scValToNative(created.returnValue)) : '';
 if (!StrKey.isValidContract(contractId)) fail('the create transaction did not return a contract id');
 
-const envPath = '.env';
-const current = existsSync(envPath) ? readFileSync(envPath, 'utf8') : readFileSync('.env.example', 'utf8');
+const envPath = values['save-to'];
+const current = existsSync(envPath) ? readFileSync(envPath, 'utf8') : envPath === '.env' ? readFileSync('.env.example', 'utf8') : '';
 writeFileSync(
   envPath,
   upsertEnvContent(current, {
@@ -171,7 +173,7 @@ Deployed the Lyzard PR-state contract on Stellar ${network}.
   contract  ${contractId}
             https://stellar.expert/explorer/${explorer}/contract/${contractId}
   admin     ${admin}${generatedDeployer && admin === deployer.publicKey() ? `  (secret in ${ADMIN_KEY_PATH})` : ''}
-  writer    ${writer.publicKey()}  (secret in .env as STELLAR_WRITER_SECRET${writerIsDeployer ? '; it is the deployer' : ''})
+  writer    ${writer.publicKey()}  (secret in ${envPath} as STELLAR_WRITER_SECRET${writerIsDeployer ? '; it is the deployer' : ''})
 
-Saved LYZARD_LEDGER, STELLAR_NETWORK, STELLAR_CONTRACT_ID and STELLAR_WRITER_SECRET to .env.
-Check it with: npm run ledger:check`);
+Saved LYZARD_LEDGER, STELLAR_NETWORK, STELLAR_CONTRACT_ID and STELLAR_WRITER_SECRET to ${envPath}.
+Check it with: npm run ledger:check${envPath === '.env' ? '' : ` (after moving those settings into .env)`}`);

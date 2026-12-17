@@ -77,6 +77,7 @@ You need Node.js 22.12+, a Claude API key and a server reachable over HTTPS.
 
    To deploy, administer and write from one wallet you already have: `STELLAR_DEPLOYER_SECRET=S… npm run ledger:deploy -- --writer deployer`
    (its secret then goes to `.env` as `STELLAR_WRITER_SECRET` and pays every record's fee).
+   Add `--save-to .env.mainnet` to keep a deployment's settings out of `.env`, so Lyzard stays on its current ledger.
 
 3. **Create the GitHub App.** This opens a local page that registers the app through GitHub's manifest
    flow and writes `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY` and `GITHUB_WEBHOOK_SECRET` into `.env`:
