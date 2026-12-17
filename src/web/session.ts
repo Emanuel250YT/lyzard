@@ -111,6 +111,8 @@ export function clearCookie(name: string, secure: boolean): string {
 
 /** Only local paths: `//evil.example` and `/\evil.example` would leave the site. */
 export function safeReturnTo(path: string | null | undefined): string {
-  if (!path || !path.startsWith('/') || path.startsWith('//') || path.startsWith('/\\') || path.length > 300) return '/';
-  return path;
+  if (!path || path.length > 300 || !path.startsWith('/') || /[\\\x00-\x1f\x7f]/.test(path)) return '/';
+  const resolved = new URL(path, 'http://lyzard.invalid');
+  if (resolved.origin !== 'http://lyzard.invalid') return '/';
+  return `${resolved.pathname}${resolved.search}${resolved.hash}`;
 }
