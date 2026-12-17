@@ -127,6 +127,12 @@ describe('runReview', () => {
     expect(result.findings[0]?.fix).toMatchObject({ original: '<title>Users</title>', replacement: '<title>All users</title>' });
   });
 
+  it('drops a suggested fix whose code holds something shaped like a credential', () => {
+    const finding = { ...output().findings[0]!, fix: { replacement: `  return 'sk-ant-${'x'.repeat(30)}';`, description: 'Hard-code it.' } };
+    const result = normalizeReview(output({ findings: [finding] }), input(), prepareDiffContext(input().files, 100_000));
+    expect(result.findings[0]?.fix).toBeNull();
+  });
+
   it('omits files that do not fit the budget', () => {
     const prepared = prepareDiffContext(input().files, 100);
     expect(prepared.included.size).toBe(0);

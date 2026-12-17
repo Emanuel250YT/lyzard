@@ -2,7 +2,9 @@ const ZERO_WIDTH_SPACE = String.fromCharCode(0x200b);
 
 /** Well-known credential formats. Model output quoting one of them is redacted before anyone sees it. */
 const SECRET_PATTERNS: RegExp[] = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+  // An unterminated block: only the marker and the base64 lines after it, never the text beyond.
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\r?\n[A-Za-z0-9+/=]{16,})*/g,
   /\bsk-ant-[A-Za-z0-9_-]{16,}/g,
   /\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}/g,
   /\bgh[pousr]_[A-Za-z0-9]{30,}\b/g,
@@ -15,6 +17,15 @@ const SECRET_PATTERNS: RegExp[] = [
 
 export function redactSecrets(text: string): string {
   return SECRET_PATTERNS.reduce((result, pattern) => result.replace(pattern, '[redacted]'), text);
+}
+
+/**
+ * Whether text holds something shaped like a credential. Code with one is never offered as a fix:
+ * the comment would show it redacted while the commit would carry the real text, so what a
+ * collaborator approves would differ from what lands.
+ */
+export function containsSecret(text: string): boolean {
+  return redactSecrets(text) !== text;
 }
 
 /** Tags Lyzard uses to fence data in prompts. */

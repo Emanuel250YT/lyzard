@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { CiFailure } from '@/ci/collect';
-import { defuseTags, numberLines, promptAttribute, restoreTags, truncate } from '@/core/text';
+import { containsSecret, defuseTags, numberLines, promptAttribute, restoreTags, truncate } from '@/core/text';
 import type { CiGroupState } from '@/dashboard/state';
 import { type SearchReplaceEdit, applySearchReplace } from '@/diff/edits';
 import { LANGUAGE_NAMES, type Language } from '@/i18n/messages';
@@ -71,8 +71,12 @@ export function restoreEdit(edit: SearchReplaceEdit): SearchReplaceEdit {
   return { ...edit, find: restoreTags(edit.find), replace: restoreTags(edit.replace) };
 }
 
-/** Dry-runs every edit against the files Claude saw; a group with any invalid edit gets none. */
+/**
+ * Dry-runs every edit against the files Claude saw; a group with any invalid edit gets none. New
+ * code shaped like a credential is invalid too (see `containsSecret`).
+ */
 export function validateEdits(edits: SearchReplaceEdit[], files: Map<string, string>): boolean {
+  if (edits.some((edit) => containsSecret(edit.replace))) return false;
   const working = new Map(files);
   for (const edit of edits) {
     const current = working.has(edit.path) ? working.get(edit.path)! : null;

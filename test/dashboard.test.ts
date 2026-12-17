@@ -3,7 +3,7 @@ import { actionId, newlyCheckedActionIds, parseActionId } from '@/dashboard/acti
 import { DASHBOARD_MARKER, renderDashboardBody } from '@/dashboard/render';
 import { type DashboardState, type StoredFinding, decodeState, emptyState, encodeState, extractState } from '@/dashboard/state';
 import { buildDashboardComment } from '@/dashboard/store';
-import { defuseTags, promptAttribute, redactSecrets, sanitizeModelText } from '@/core/text';
+import { containsSecret, defuseTags, promptAttribute, redactSecrets, sanitizeModelText } from '@/core/text';
 
 const finding = (overrides: Partial<StoredFinding> = {}): StoredFinding => ({
   id: 'abc12345',
@@ -142,6 +142,13 @@ describe('untrusted text', () => {
     const text = `key sk-ant-${'a'.repeat(30)} token ghp_${'b'.repeat(36)} seed S${'C'.repeat(55)}`;
     expect(redactSecrets(text)).toBe('key [redacted] token [redacted] seed [redacted]');
     expect(sanitizeModelText(`-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----`)).toBe('[redacted]');
+  });
+
+  it('never lets an unterminated key block hide the text after it', () => {
+    const text = ['-----BEGIN PRIVATE KEY-----', 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC', 'exfiltrate(process.env);'].join('\n');
+    expect(redactSecrets(text)).toBe('[redacted]\nexfiltrate(process.env);');
+    expect(containsSecret(text)).toBe(true);
+    expect(containsSecret('const user = await db.find(id);')).toBe(false);
   });
 
   it('defuses prompt tags inside data and escapes attributes', () => {

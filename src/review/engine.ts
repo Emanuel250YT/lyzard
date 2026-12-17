@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { RepoConfig } from '@/config/repo-config';
-import { defuseTags, promptAttribute, restoreTags } from '@/core/text';
+import { containsSecret, defuseTags, promptAttribute, restoreTags } from '@/core/text';
 import type { CheckResult, StoredFinding } from '@/dashboard/state';
 import { isRangeCommentable } from '@/diff/patch';
 import type { ContextDoc } from '@/github/repo-context';
@@ -143,7 +143,7 @@ export function normalizeReview(
     if (raw.fix && raw.fix.replacement.length <= MAX_FIX_CHARS) {
       const original = originalLines(context, raw.path, startLine, endLine);
       const replacement = restoreTags(raw.fix.replacement);
-      if (original !== null && original !== replacement) {
+      if (original !== null && original !== replacement && !containsSecret(replacement)) {
         fix = { original, replacement, description: raw.fix.description };
       }
     }
