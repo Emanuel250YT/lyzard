@@ -117,10 +117,16 @@ function hasUnsafeChars(text: string): boolean {
   return false;
 }
 
-/** Only local paths: `//evil.example` and `/\evil.example` would leave the site. */
+/**
+ * Only local paths: `//evil.example` and `/\evil.example` would leave the site. The check runs on the
+ * normalized path too, because dot segments collapse into a protocol-relative URL: `/.//evil.example`
+ * and `/a/..//evil.example` both become `//evil.example`.
+ */
 export function safeReturnTo(path: string | null | undefined): string {
   if (!path || path.length > 300 || !path.startsWith('/') || hasUnsafeChars(path)) return '/';
   const resolved = new URL(path, 'http://lyzard.invalid');
   if (resolved.origin !== 'http://lyzard.invalid') return '/';
-  return `${resolved.pathname}${resolved.search}${resolved.hash}`;
+  const local = `${resolved.pathname}${resolved.search}${resolved.hash}`;
+  if (!local.startsWith('/') || local.startsWith('//') || hasUnsafeChars(local)) return '/';
+  return local;
 }
