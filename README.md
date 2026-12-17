@@ -19,6 +19,8 @@ checkbox or asks for a change.
 | **Custom checks and rules** | Natural-language checks in `.lyzard.yml`, review rules in `.lyzard/rules/*.md`, plus `CLAUDE.md` / `AGENTS.md` / `CONTRIBUTING.md` as context. |
 | **Automatic model choice** | Each task goes to the cheapest model that fits it: Haiku for docs-only changes and quick questions, Sonnet for regular changes, Opus for large or security-sensitive ones. Results that fail a check are retried on a stronger model, and Lyzard learns per repository when the cheaper model is not enough. |
 | **Tamper-proof state on Stellar** | The digest of every dashboard state is recorded in a Soroban contract that only the bot can write. An edited, replayed or copied dashboard is discarded instead of being trusted. |
+| **Whole-project review** | From the web app, review an entire branch, not only a diff: Lyzard reads the most important files within a budget (big repositories in parts, merged by a final pass) and writes a report on security, bugs, architecture and maintenance, with every finding linked to its lines. The report's digest is recorded on Stellar too. |
+| **Web app** | Sign in with GitHub to see the repositories where Lyzard is installed, start a project review, read its reports, and ask for a review of any open pull request. |
 
 Commands: `@lyzard review`, `@lyzard fix ci`, `@lyzard pause`, `@lyzard resume`, `@lyzard help`, or any
 question or request in plain language. The label `lyzard-skip` skips a PR.
@@ -30,7 +32,23 @@ To ask for a review from GitHub's web UI without typing a command (any collabora
 - tick **🔁 Review this pull request again** at the bottom of the dashboard;
 - press **Review again** (or **Re-run**) on the `Lyzard` check in the Checks tab.
 
-GitHub does not let apps be picked in the Reviewers box, so these are the web equivalents.
+GitHub does not let apps be picked in the Reviewers box, so these are the web equivalents. Lyzard's
+own web app (below) has a **Review** button next to every open pull request as well.
+
+### Web app
+
+With `LYZARD_PUBLIC_URL` and `GITHUB_CLIENT_SECRET` set, the server also hosts a small web app at its
+public address. People sign in with GitHub (the app's own OAuth flow, no extra OAuth app) and see only
+repositories where Lyzard is installed and they already have access; starting a review needs write
+access. From a repository page they can:
+
+- **review the whole project** on any branch and read the report: overall risk, what to do first,
+  findings grouped by severity with links to the exact lines, architecture notes, strengths, coverage,
+  cost, and whether the report still matches its record on Stellar;
+- **review an open pull request**, which runs the same review as the `lyzard-review` label.
+
+Reports are kept on disk (`LYZARD_DATA_DIR/projects`, the last 30 per repository). Pages are
+server-rendered HTML with no scripts; sessions are encrypted cookies, forms carry CSRF tokens.
 
 ## Setup
 
@@ -87,6 +105,16 @@ You need Node.js 22.12+, a Claude API key and a server reachable over HTTPS.
 
 6. Optionally add a `.lyzard.yml` to the default branch (see `.lyzard.example.yml`).
 
+7. **Turn on the web app** (optional). In the GitHub App settings, set the **Callback URL** to
+   `https://lyzard.example.com/auth/callback` and generate a **client secret**, then add to `.env`:
+
+   ```bash
+   LYZARD_PUBLIC_URL=https://lyzard.example.com
+   GITHUB_CLIENT_SECRET=…
+   ```
+
+   Your reverse proxy must forward every path to Lyzard, not only `/api/github/webhooks`.
+
 ### Try the reviewer without GitHub
 
 ```bash
@@ -111,6 +139,9 @@ Server settings live in `.env` (see `.env.example`):
 | `LYZARD_LEDGER` | `stellar` | `none` runs without the contract (signature only, no replay protection). |
 | `STELLAR_NETWORK`, `STELLAR_RPC_URL`, `STELLAR_CONTRACT_ID`, `STELLAR_WRITER_SECRET` | testnet | Written by `npm run ledger:deploy`. Mainnet needs `STELLAR_RPC_URL`. |
 | `PORT` | `3710` | HTTP port. Webhooks arrive at `/api/github/webhooks`, health at `/healthz`. |
+| `LYZARD_PUBLIC_URL` | — | Public HTTPS address of the server. With `GITHUB_CLIENT_SECRET`, turns on the web app. |
+| `GITHUB_CLIENT_SECRET` | — | Client secret of the GitHub App, for "Sign in with GitHub". |
+| `LYZARD_WEB_SECRET` | state secret | Encrypts web sessions and signs CSRF tokens. Changing it signs everyone out. |
 
 Per-repository settings live in `.lyzard.yml` on the default branch; `.lyzard.example.yml` documents
 every key. Lyzard never reads its configuration from the pull request itself.
@@ -139,6 +170,12 @@ every key. Lyzard never reads its configuration from the pull request itself.
 - **Line accuracy.** Diffs are sent with new-file line numbers on every line; findings outside the diff
   are dropped, fixes carry the original lines and are re-located if the code moved before they are
   applied.
+- **Whole-project reviews.** Lyzard reads the branch's tree, drops generated, vendored, binary and
+  credential files (`.env`, keys, certificates), and ranks the rest: manifests, the README, entry points
+  and sensitive code first, tests and docs last. It reads as many as fit `project.max_context_chars`.
+  Up to about 350K characters go in one request; bigger projects are read in parts on the balanced tier
+  (the deep tier for sensitive parts) and merged by a final request on the deep tier. Findings must point
+  at real lines of files Lyzard read; the rest are dropped.
 
 ## Security
 
@@ -150,8 +187,12 @@ every key. Lyzard never reads its configuration from the pull request itself.
   happens on pull requests from forks.
 - By default only collaborators with write access can talk to Lyzard (`chat.allow`), which protects
   your Claude budget on public repositories.
-- PR content is treated as untrusted data in every prompt; model output is sanitized before posting
-  (no hidden markers, no accidental @mentions).
+- PR content and repository files are treated as untrusted data in every prompt: Lyzard's own prompt
+  tags are defused inside them and paths are escaped, so code cannot close its block and pose as
+  instructions. Model output is sanitized before posting (no hidden markers, no accidental @mentions,
+  credentials redacted), and fixes whose code looks like a credential are never offered.
+- Whole-project reviews never send credential files to Claude, and report pages render model text from
+  escaped Markdown under a strict Content Security Policy.
 
 ## Costs
 
@@ -159,6 +200,10 @@ Each review is one Claude request (two when it escalates). Docs-only PRs and sho
 Haiku and cost a fraction of a cent; regular PRs run on Sonnet; only large or sensitive ones run on
 Opus. The footer of every dashboard shows the estimated cost. Cap it with `routing.max_tier`,
 `LYZARD_DAILY_BUDGET_USD`, `max_context_chars` or `ignore_paths`.
+
+A whole-project review costs more: a small project is one Sonnet request (well under a dollar), and a
+project read in parts costs one request per part plus an Opus request to merge them. The report shows
+its cost. `project.max_context_chars` caps how much is read.
 
 On Stellar, the first state of a PR pays the rent for its record (about 0.32 XLM on testnet, for 120
 days); every later state costs about 0.0005 XLM. The writer account pays these fees.
