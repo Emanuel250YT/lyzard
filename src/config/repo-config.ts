@@ -60,6 +60,16 @@ export const RepoConfigSchema = z
         allow: z.enum(['write', 'anyone']).default('write'),
       })
       .prefault({}),
+    project: z
+      .object({
+        model: ModelChoiceSchema.default('auto'),
+        effort: EffortChoiceSchema.default('auto'),
+        /** Characters of code a whole-project review reads (cost cap); the most important files first. */
+        max_context_chars: z.number().int().min(50_000).max(3_000_000).default(1_200_000),
+        /** Extra globs left out of whole-project reviews (review.ignore_paths applies too). */
+        ignore_paths: z.array(z.string()).default([]),
+      })
+      .prefault({}),
     routing: z
       .object({
         /** Most capable (and expensive) tier Lyzard may use for this repository, escalations included. */
@@ -109,7 +119,7 @@ export type RepoConfig = z.infer<typeof RepoConfigSchema>;
 /** Router preferences for one task section of the config. */
 export function routePreferences(
   config: RepoConfig,
-  task: 'review' | 'ci' | 'chat',
+  task: 'review' | 'ci' | 'chat' | 'project',
 ): { tier: RepoConfig['review']['model']; effort: RepoConfig['review']['effort']; maxTier: RepoConfig['routing']['max_tier'] } {
   return { tier: config[task].model, effort: config[task].effort, maxTier: config.routing.max_tier };
 }

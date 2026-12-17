@@ -10,7 +10,12 @@ export const DASHBOARD_MARKER = '<!-- lyzard:dashboard -->';
 export interface AnchorInfo {
   network: string;
   seq: number;
+  /** The transaction that recorded this state (only right after a write). */
+  txHash?: string | null;
   txUrl: string | null;
+  /** Address of the contract that holds the record. */
+  contractId?: string | null;
+  contractUrl?: string | null;
 }
 
 export interface RenderOptions {
@@ -173,7 +178,7 @@ export function renderDashboardBody(state: DashboardState, options: RenderOption
       }),
     );
   }
-  if (options.anchor) footer.push(m.anchored(options.anchor.network, options.anchor.seq, options.anchor.txUrl));
+  if (options.anchor) footer.push(m.anchored(options.anchor));
   if (footer.length > 0) blocks.push(`<sub>${footer.join('<br>')}</sub>`);
   return blocks.join('\n\n');
 }

@@ -40,6 +40,12 @@ routing:
   max_tier: deep # fast | balanced | deep — the most expensive tier this repository may use, escalations included
   sensitive_paths: ["src/billing/**"] # extra paths whose changes always get the deepest review
 
+project: # whole-project reviews, started from the web app
+  model: auto # auto | fast | balanced | deep
+  effort: auto
+  max_context_chars: 1200000 # how much of the branch Lyzard reads (50K–3M characters)
+  ignore_paths: ["fixtures/**"] # on top of review.ignore_paths and the built-in list
+
 merge:
   auto: false # merge once the review holds nothing back and every check passed, then delete the branch
   method: merge # merge | squash | rebase

@@ -36,6 +36,10 @@ export interface StateLedger {
   write(key: Buffer, entry: LedgerEntry): Promise<LedgerReceipt>;
   /** Block explorer link for a transaction, if there is one. */
   txUrl(hash: string): string | null;
+  /** Address of the contract holding the records (null off chain). */
+  readonly contractId: string | null;
+  /** Block explorer link for the contract, if there is one. */
+  contractUrl(): string | null;
 }
 
 export class LedgerError extends Error {

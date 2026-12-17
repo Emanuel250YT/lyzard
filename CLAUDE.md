@@ -1,6 +1,6 @@
 # Lyzard
 
-Self-hosted GitHub App (TypeScript, Node 22+) that reviews pull requests with Claude. See README.md
+Self-hosted GitHub App (TypeScript, Node 22+) that reviews pull requests and whole projects with Claude. See README.md
 for features and setup.
 
 ## Layout
@@ -8,9 +8,15 @@ for features and setup.
 - `src/main.ts` — HTTP server, octokit `App`, webhook middleware.
 - `src/app/` — dependency wiring (`deps.ts`) and webhook handlers (`handlers.ts`).
 - `src/jobs/` — per-PR jobs: `review`, `ci`, `mention` (chat/commands), `actions` (dashboard checkboxes),
+  `request` (manual review requests), `project` (whole-project review of a branch),
   `merge` (opt-in automatic merge once the review and checks are clean).
 - `src/review/`, `src/ci/`, `src/chat/` — GitHub-independent engines: prompt building, Claude call,
   output normalization. Keep them pure so they stay testable.
+- `src/project/` — whole-project reviews: file selection (`collect.ts`), engine (single pass or parts +
+  synthesis), schema, and the report store on disk (`store.ts`).
+- `src/web/` — the web app: GitHub sign-in (`github.ts`), encrypted sessions and CSRF (`session.ts`),
+  routes (`server.ts`), server-rendered views (`views.ts`, escaping `html` template in `html.ts`), CSS
+  and logo (`assets.ts`). No scripts in pages; the CSP forbids them.
 - `src/dashboard/` — the single dashboard comment: render, signed state, checkbox actions, store.
 - `src/github/` — thin Octokit helpers (files, commits via the Git Data API, checks, threads).
 - `src/llm/` — Anthropic client (structured outputs + streaming + refusal fallback, model chosen per
@@ -21,7 +27,7 @@ for features and setup.
   in-memory ledger for tests.
 - `contracts/pr-state/` — the Soroban contract (Rust, soroban-sdk 23). `npm run contract:test`,
   `npm run contract:build`, then `npm run ledger:deploy` / `npm run ledger:check`.
-- `src/i18n/messages.ts` — every user-facing string, in English and Spanish.
+- `src/i18n/messages.ts` — every user-facing string, in English and Spanish; `src/i18n/web.ts` for the web app.
 
 ## Rules
 
@@ -29,7 +35,11 @@ for features and setup.
 - Everything technical is in English; Spanish only in `src/i18n`.
 - Never force-push; only write to PR branches from the same repository and for users with write access.
 - Configuration is read from the default branch, never from the pull request.
-- Model text posted to GitHub goes through `sanitizeModelText`.
+- Model text posted to GitHub goes through `sanitizeModelText`; on the web it goes through `markdown` /
+  `inlineMarkdown` (escaped, credentials redacted). Never interpolate into HTML outside the `html` template.
+- Untrusted text placed in a prompt goes through `defuseTags` (content) or `promptAttribute` (paths,
+  names); undo them on what the model returns (`restoreTags`, `restoreAttribute`).
+- Every state-changing web route is a POST that checks the session, the CSRF token and the origin.
 - Never trust a dashboard state that did not pass `loadDashboard` (signature + on-chain digest), and
   record on the ledger before writing the comment (`saveDashboard`).
 - Claude calls from jobs go through `deps.router.run`, never with a hard-coded model.

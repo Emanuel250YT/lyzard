@@ -3,8 +3,10 @@ const ZERO_WIDTH_SPACE = String.fromCharCode(0x200b);
 /** Well-known credential formats. Model output quoting one of them is redacted before anyone sees it. */
 const SECRET_PATTERNS: RegExp[] = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
-  // An unterminated block: only the marker and the base64 lines after it, never the text beyond.
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\r?\n[A-Za-z0-9+/=]{16,})*/g,
+  // An unterminated block: the marker and the lines after it that can only belong to a key (base64,
+  // maybe indented or quoted in a string with `\n`, `+` or `;`, PEM headers such as `Proc-Type:`,
+  // blank lines). The first line with anything else ends it, so it cannot swallow code.
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:(?:[ \t"'`+,;A-Za-z0-9/=]|\\n)*(?=\r?\n|$)(?:\r?\n(?:[ \t]*(?:Comment|[A-Z][A-Za-z]*-[A-Z][A-Za-z]*):[^\r\n]*|(?:[ \t"'`+,;A-Za-z0-9/=]|\\n)*)(?=\r?\n|$))*)?/g,
   /\bsk-ant-[A-Za-z0-9_-]{16,}/g,
   /\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}/g,
   /\bgh[pousr]_[A-Za-z0-9]{30,}\b/g,
@@ -53,6 +55,13 @@ export function restoreTags(text: string): string {
 /** A value placed inside a prompt tag attribute (`path="..."`): no quotes, brackets or line breaks. */
 export function promptAttribute(text: string): string {
   return text.replace(/[&"<>\r\n]/g, (char) => ({ '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' })[char] ?? ' ');
+}
+
+const ATTRIBUTE_ENTITIES: Record<string, string> = { amp: '&', quot: '"', lt: '<', gt: '>' };
+
+/** Undoes `promptAttribute` on a value the model copied back, such as a path (`R&amp;D/a.md`). */
+export function restoreAttribute(text: string): string {
+  return text.replace(/&(amp|quot|lt|gt);/g, (_, name: string) => ATTRIBUTE_ENTITIES[name] ?? '');
 }
 
 /**

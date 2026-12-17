@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { CiFailure } from '@/ci/collect';
-import { containsSecret, defuseTags, numberLines, promptAttribute, restoreTags, truncate } from '@/core/text';
+import { containsSecret, defuseTags, numberLines, promptAttribute, restoreAttribute, restoreTags, truncate } from '@/core/text';
 import type { CiGroupState } from '@/dashboard/state';
 import { type SearchReplaceEdit, applySearchReplace } from '@/diff/edits';
 import { LANGUAGE_NAMES, type Language } from '@/i18n/messages';
@@ -66,9 +66,9 @@ Failure keys: ${input.failures.map((failure) => promptAttribute(failure.key)).jo
     .join('\n\n');
 }
 
-/** An edit as written by the model, with the prompt tags it saw defused turned back into real code. */
+/** An edit as written by the model, with the escaping it saw (paths, defused tags) undone. */
 export function restoreEdit(edit: SearchReplaceEdit): SearchReplaceEdit {
-  return { ...edit, find: restoreTags(edit.find), replace: restoreTags(edit.replace) };
+  return { path: restoreAttribute(edit.path), find: restoreTags(edit.find), replace: restoreTags(edit.replace) };
 }
 
 /**

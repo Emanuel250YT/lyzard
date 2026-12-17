@@ -1,4 +1,8 @@
+import type { AnchorInfo } from '@/dashboard/render';
 import type { RouteAdjustment, RouteReason } from '@/routing/router';
+
+/** An on-chain id (transaction hash, contract address) as code, linked to the explorer when possible. */
+const explorerLink = (id: string, url: string | null | undefined): string => (url ? `[\`${id}\`](${url})` : `\`${id}\``);
 
 export type Language = 'en' | 'es';
 
@@ -59,7 +63,7 @@ export interface Messages {
   footer: (info: FooterInfo) => string;
   routeReason: Record<RouteReason, string>;
   routeAdjustment: Record<RouteAdjustment, string>;
-  anchored: (network: string, seq: number, txUrl: string | null) => string;
+  anchored: (anchor: AnchorInfo) => string;
   stateReset: string;
   tips: (mention: string) => string[];
   summaryHeading: string;
@@ -162,6 +166,11 @@ const en: Messages = {
     'chat-question-large': 'auto: question on a large diff',
     'chat-change': 'auto: change request',
     'chat-change-sensitive': 'auto: change to sensitive code',
+    'project-small': 'auto: small project',
+    'project-review': 'auto: large or sensitive project',
+    'project-part': 'auto: one part of the project',
+    'project-part-sensitive': 'auto: sensitive part of the project',
+    'project-synthesis': 'auto: final report',
   },
   routeAdjustment: {
     learned: 'raised after earlier retries',
@@ -169,8 +178,14 @@ const en: Messages = {
     capped: 'capped by routing.max_tier',
     escalated: 'escalated after a failed check',
   },
-  anchored: (network, seq, txUrl) =>
-    `🔗 State #${seq} recorded on Stellar ${network}${txUrl ? ` · [transaction](${txUrl})` : ''}`,
+  anchored: ({ network, seq, txHash, txUrl, contractId, contractUrl }) =>
+    [
+      `🔗 State #${seq} recorded on Stellar ${network}`,
+      txHash ? `Transaction: ${explorerLink(txHash, txUrl)}` : '',
+      contractId ? `Contract: ${explorerLink(contractId, contractUrl)}` : '',
+    ]
+      .filter(Boolean)
+      .join('<br>'),
   stateReset:
     '⚠️ The saved state of this dashboard did not match its on-chain record (it was edited, replayed or copied), so Lyzard discarded it and started over.',
   tips: (mention) => [
@@ -283,6 +298,11 @@ const es: Messages = {
     'chat-question-large': 'automático: pregunta sobre un diff grande',
     'chat-change': 'automático: pedido de cambio',
     'chat-change-sensitive': 'automático: cambio en código sensible',
+    'project-small': 'automático: proyecto chico',
+    'project-review': 'automático: proyecto grande o sensible',
+    'project-part': 'automático: una parte del proyecto',
+    'project-part-sensitive': 'automático: parte sensible del proyecto',
+    'project-synthesis': 'automático: informe final',
   },
   routeAdjustment: {
     learned: 'subido por reintentos anteriores',
@@ -290,8 +310,14 @@ const es: Messages = {
     capped: 'limitado por routing.max_tier',
     escalated: 'escalado tras un chequeo fallido',
   },
-  anchored: (network, seq, txUrl) =>
-    `🔗 Estado #${seq} registrado en Stellar ${network}${txUrl ? ` · [transacción](${txUrl})` : ''}`,
+  anchored: ({ network, seq, txHash, txUrl, contractId, contractUrl }) =>
+    [
+      `🔗 Estado #${seq} registrado en Stellar ${network}`,
+      txHash ? `Transacción: ${explorerLink(txHash, txUrl)}` : '',
+      contractId ? `Contrato: ${explorerLink(contractId, contractUrl)}` : '',
+    ]
+      .filter(Boolean)
+      .join('<br>'),
   stateReset:
     '⚠️ El estado guardado de este panel no coincidía con su registro en la blockchain (lo editaron, lo reemplazaron por uno viejo o lo copiaron de otro PR), así que Lyzard lo descartó y empezó de cero.',
   tips: (mention) => [
