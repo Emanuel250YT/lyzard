@@ -3,11 +3,13 @@
  *   npm run contract:build
  *   npm run ledger:deploy                                  # testnet, accounts funded by friendbot
  *   npm run ledger:deploy -- --network mainnet --admin G…  # needs STELLAR_DEPLOYER_SECRET and STELLAR_RPC_URL
+ *   STELLAR_DEPLOYER_SECRET=S… npm run ledger:deploy -- --writer deployer  # one wallet deploys, administers and writes
+ *   … --save-to .env.mainnet   # save the settings there instead of .env (Lyzard keeps its current ledger)
  *
- * Creates a fresh writer account for the bot (its secret goes to `.env` as STELLAR_WRITER_SECRET).
- * On testnet it also creates the admin account and saves its secret to `stellar-admin.key`; on
- * mainnet the admin is an account you already control (`--admin`), so no admin secret is created.
- * Secrets are never printed.
+ * Creates a fresh writer account for the bot (its secret goes to `.env` as STELLAR_WRITER_SECRET),
+ * unless `--writer deployer` makes the deploying account the writer too. On testnet the deployer is
+ * STELLAR_DEPLOYER_SECRET when set, otherwise a new account funded by friendbot whose secret goes to
+ * `stellar-admin.key`. The admin is `--admin`, or the deployer. Secrets are never printed.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -37,6 +39,8 @@ const { values } = parseArgs({
     admin: { type: 'string' },
     wasm: { type: 'string', default: WASM_PATH },
     'writer-xlm': { type: 'string', default: '5' },
+    writer: { type: 'string' },
+    'save-to': { type: 'string', default: '.env' },
   },
 });
 
@@ -85,28 +89,45 @@ async function submitClassic(source: Keypair, operation: xdr.Operation, label: s
   console.log(`  ${label}: ${sent.hash}`);
 }
 
-const writer = Keypair.random();
+if (values.writer !== undefined && values.writer !== 'deployer') fail('--writer only accepts "deployer"');
+const writerIsDeployer = values.writer === 'deployer';
+const deployerSecret = process.env.STELLAR_DEPLOYER_SECRET;
+if (deployerSecret && !StrKey.isValidEd25519SecretSeed(deployerSecret)) fail('STELLAR_DEPLOYER_SECRET is not an S… secret');
 let deployer: Keypair;
 let admin: string;
+/** Whether the deployer was made here, so its secret must be saved for the admin. */
+let generatedDeployer = false;
 
 if (network === 'testnet') {
-  deployer = Keypair.random();
+  if (deployerSecret) {
+    deployer = Keypair.fromSecret(deployerSecret);
+  } else {
+    deployer = Keypair.random();
+    generatedDeployer = true;
+    console.log('Funding a new deployer on testnet (friendbot)…');
+    await server.fundAddress(deployer.publicKey());
+  }
   admin = values.admin ?? deployer.publicKey();
-  console.log(`Funding a deployer and the writer on testnet (friendbot)…`);
-  await server.fundAddress(deployer.publicKey());
-  await server.fundAddress(writer.publicKey());
 } else {
-  const secret = process.env.STELLAR_DEPLOYER_SECRET;
-  if (!secret || !StrKey.isValidEd25519SecretSeed(secret)) fail('set STELLAR_DEPLOYER_SECRET to a funded mainnet account');
-  if (!values.admin || !StrKey.isValidEd25519PublicKey(values.admin)) fail('pass --admin G… (an account you control) on mainnet');
-  deployer = Keypair.fromSecret(secret);
-  admin = values.admin;
-  console.log(`Creating the writer account with ${values['writer-xlm']} XLM…`);
-  await submitClassic(
-    deployer,
-    Operation.createAccount({ destination: writer.publicKey(), startingBalance: values['writer-xlm'] }),
-    'create writer',
-  );
+  if (!deployerSecret) fail('set STELLAR_DEPLOYER_SECRET to a funded mainnet account');
+  deployer = Keypair.fromSecret(deployerSecret);
+  admin = values.admin ?? (writerIsDeployer ? deployer.publicKey() : '');
+  if (!StrKey.isValidEd25519PublicKey(admin)) fail('pass --admin G… (an account you control) on mainnet');
+}
+
+const writer = writerIsDeployer ? deployer : Keypair.random();
+if (!writerIsDeployer) {
+  if (network === 'testnet') {
+    console.log('Funding the writer on testnet (friendbot)…');
+    await server.fundAddress(writer.publicKey());
+  } else {
+    console.log(`Creating the writer account with ${values['writer-xlm']} XLM…`);
+    await submitClassic(
+      deployer,
+      Operation.createAccount({ destination: writer.publicKey(), startingBalance: values['writer-xlm'] }),
+      'create writer',
+    );
+  }
 }
 if (!StrKey.isValidEd25519PublicKey(admin)) fail(`--admin ${admin} is not a G… address`);
 
@@ -129,8 +150,8 @@ const created = await submit(
 const contractId = created.returnValue ? String(scValToNative(created.returnValue)) : '';
 if (!StrKey.isValidContract(contractId)) fail('the create transaction did not return a contract id');
 
-const envPath = '.env';
-const current = existsSync(envPath) ? readFileSync(envPath, 'utf8') : readFileSync('.env.example', 'utf8');
+const envPath = values['save-to'];
+const current = existsSync(envPath) ? readFileSync(envPath, 'utf8') : envPath === '.env' ? readFileSync('.env.example', 'utf8') : '';
 writeFileSync(
   envPath,
   upsertEnvContent(current, {
@@ -142,7 +163,7 @@ writeFileSync(
   }),
   { mode: 0o600 },
 );
-if (network === 'testnet' && admin === deployer.publicKey()) {
+if (generatedDeployer && admin === deployer.publicKey()) {
   writeFileSync(ADMIN_KEY_PATH, `${deployer.secret()}\n`, { mode: 0o600 });
 }
 
@@ -151,8 +172,8 @@ console.log(`
 Deployed the Lyzard PR-state contract on Stellar ${network}.
   contract  ${contractId}
             https://stellar.expert/explorer/${explorer}/contract/${contractId}
-  admin     ${admin}${network === 'testnet' && admin === deployer.publicKey() ? `  (secret in ${ADMIN_KEY_PATH})` : ''}
-  writer    ${writer.publicKey()}  (secret in .env as STELLAR_WRITER_SECRET)
+  admin     ${admin}${generatedDeployer && admin === deployer.publicKey() ? `  (secret in ${ADMIN_KEY_PATH})` : ''}
+  writer    ${writer.publicKey()}  (secret in ${envPath} as STELLAR_WRITER_SECRET${writerIsDeployer ? '; it is the deployer' : ''})
 
-Saved LYZARD_LEDGER, STELLAR_NETWORK, STELLAR_CONTRACT_ID and STELLAR_WRITER_SECRET to .env.
-Check it with: npm run ledger:check`);
+Saved LYZARD_LEDGER, STELLAR_NETWORK, STELLAR_CONTRACT_ID and STELLAR_WRITER_SECRET to ${envPath}.
+Check it with: npm run ledger:check${envPath === '.env' ? '' : ` (after moving those settings into .env)`}`);
