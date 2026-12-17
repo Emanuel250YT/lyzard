@@ -73,6 +73,26 @@ describe('automatic merge', () => {
     expect(held.env.gh.sent('PUT', '/merge')).toHaveLength(0);
   });
 
+  it('holds on a minor finding by default and merges once a new commit makes the change', async () => {
+    const minor = { ...REVIEW_OUTPUT, findings: [{ ...REVIEW_OUTPUT.findings[0]!, severity: 'minor' }] };
+    let reviews = 0;
+    const held = mergeSetup(() => (reviews++ === 0 ? minor : CLEAN_REVIEW));
+    await reviewPullRequest(held.context, 'auto');
+    expect(await autoMerge(held.context, noWait)).toBe('findings');
+    expect(held.env.gh.sent('PUT', '/merge')).toHaveLength(0);
+
+    // The author (or Lyzard's fix checkbox) pushes the change; the next review finds nothing open.
+    held.pr.head.sha = NEW_COMMIT;
+    await reviewPullRequest(held.context, 'auto');
+    expect(await autoMerge(held.context, noWait)).toBe('merged');
+    expect(held.env.gh.sent('PUT', '/pulls/1/merge')[0]!.body).toEqual({ sha: NEW_COMMIT, merge_method: 'merge' });
+
+    // Only the severities listed in hold_on hold it back.
+    const relaxed = mergeSetup(minor, 'merge:\n  auto: true\n  hold_on: [critical, major]\n');
+    await reviewPullRequest(relaxed.context, 'auto');
+    expect(await autoMerge(relaxed.context, noWait)).toBe('merged');
+  });
+
   it('waits for a review of the head commit', async () => {
     expect(await autoMerge(s.context, noWait)).toBe('not-reviewed');
     await reviewPullRequest(s.context, 'auto');

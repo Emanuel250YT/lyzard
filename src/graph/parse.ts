@@ -69,6 +69,13 @@ export function languageOf(path: string): Language | null {
 }
 
 const MAX_REFERENCES = 1500;
+/**
+ * Lines longer than this are not matched against definition rules: real signatures are shorter, and
+ * a crafted (or minified) line must not make a backtracking regex run for long. Imports, matched by
+ * linear patterns, get a longer limit.
+ */
+const MAX_DEFINITION_LINE = 400;
+const MAX_IMPORT_LINE = 4000;
 const MAX_SIGNATURE = 160;
 const MAX_DEFINITION_LINES = 4000;
 
@@ -238,7 +245,7 @@ const RULES: Record<Language, Rule[]> = {
     { pattern: /^(export\s+)(?:const|let|var)\s+([A-Za-z_$][\w$]*)/, kind: 'constant', name: 2, exported: () => true },
     { pattern: /^(?:const|let|var)\s+([A-Z][A-Z0-9_]{2,})\s*(?::[^=]+)?=/, kind: 'constant', name: 1, exported: () => false },
     {
-      pattern: /^(\s+)(?:(?:public|private|protected|static|async|readonly|override|abstract|get|set)\s+)*([A-Za-z_$][\w$]*)\s*(?:<[^>()]*>)?\s*\([^)]*\)?\s*(?::\s*[^{=]+)?\{\s*$/,
+      pattern: /^(\s+)(?:(?:public|private|protected|static|async|readonly|override|abstract|get|set)\s+)*([A-Za-z_$][\w$]*)(?:<[^>()]*>)?\s*\([^)]*\)\s*(?::[^{=()]*)?\{\s*$/,
       kind: 'method',
       name: 2,
       exported: () => false,
@@ -266,11 +273,11 @@ const RULES: Record<Language, Rule[]> = {
     { pattern: /^\s*((?:(?:public|private|protected|internal|abstract|final|sealed|open|data|static|inner|enum|annotation|case)\s+)*)(class|interface|enum|record|object|trait)\s+([A-Za-z_]\w*)/, kind: (m) => (m[2] === 'interface' || m[2] === 'trait' ? 'interface' : m[2] === 'enum' ? 'enum' : 'class'), name: 3, exported: (m) => !/\bprivate\b/.test(m[1] ?? '') },
     { pattern: /^\s*((?:(?:public|private|protected|internal|override|open|suspend|inline|operator|abstract|final|private)\s+)*)fun\s+(?:<[^>]+>\s*)?(?:[\w.]+\.)?([A-Za-z_]\w*)\s*\(/, kind: 'function', name: 2, exported: (m) => !/\bprivate\b/.test(m[1] ?? '') },
     { pattern: /^\s*((?:(?:override|private|protected|final|implicit)\s+)*)def\s+([A-Za-z_]\w*)/, kind: 'method', name: 2, exported: (m) => !/\bprivate\b/.test(m[1] ?? '') },
-    { pattern: /^\s+((?:(?:public|private|protected|static|final|abstract|synchronized|native|default)\s+)*)(?:<[^>]+>\s+)?[\w<>[\],.? ]+\s+([A-Za-z_]\w*)\s*\([^;]*$/, kind: 'method', name: 2, exported: (m) => /\bpublic\b/.test(m[1] ?? '') },
+    { pattern: /^\s+((?:(?:public|private|protected|static|final|abstract|synchronized|native|default)\s+)*)(?:<[^>]+>\s+)?(?:[\w<>[\],.?]+\s+)+([A-Za-z_]\w*)\s*\([^;]*$/, kind: 'method', name: 2, exported: (m) => /\bpublic\b/.test(m[1] ?? '') },
   ],
   csharp: [
     { pattern: /^\s*((?:(?:public|private|protected|internal|abstract|sealed|static|partial|readonly|ref)\s+)*)(class|interface|struct|enum|record)\s+([A-Za-z_]\w*)/, kind: (m) => (m[2] === 'interface' ? 'interface' : m[2] === 'enum' ? 'enum' : 'class'), name: 3, exported: (m) => /\b(public|internal)\b/.test(m[1] ?? '') },
-    { pattern: /^\s+((?:(?:public|private|protected|internal|static|virtual|override|abstract|async|sealed|extern|new)\s+)+)[\w<>[\],.? ]+\s+([A-Za-z_]\w*)\s*(?:<[^>]+>)?\s*\(/, kind: 'method', name: 2, exported: (m) => /\bpublic\b/.test(m[1] ?? '') },
+    { pattern: /^\s+((?:(?:public|private|protected|internal|static|virtual|override|abstract|async|sealed|extern|new)\s+)+)(?:[\w<>[\],.?]+\s+)+([A-Za-z_]\w*)(?:<[^>]+>)?\s*\(/, kind: 'method', name: 2, exported: (m) => /\bpublic\b/.test(m[1] ?? '') },
   ],
   ruby: [
     { pattern: /^(\s*)def\s+(?:self\.)?([A-Za-z_]\w*[?!=]?)/, kind: (_m, indent) => (indent > 0 ? 'method' : 'function'), name: 2, exported: () => true },
@@ -282,15 +289,15 @@ const RULES: Record<Language, Rule[]> = {
   ],
   c: [
     { pattern: /^\s*(?:template\s*<[^>]*>\s*)?(class|struct|union|enum(?:\s+class)?)\s+([A-Za-z_]\w*)\s*(?:final\s*)?(?::[^{;]*)?\{?\s*$/, kind: (m) => (m[1]!.startsWith('enum') ? 'enum' : 'class'), name: 2, exported: () => true },
-    { pattern: /^(?:(?:static|inline|extern|virtual|constexpr|public|private|func|override|class|final)\s+)*[\w:*&<>,\s]*?\b([A-Za-z_][\w:~]*)\s*\([^;]*\)\s*(?:const\s*)?(?:->\s*[^{]+)?(?:throws\s*)?\{?\s*$/, kind: 'function', name: 1, exported: (m) => !/^static\b/.test(m.input.trim()) },
+    { pattern: /^(?:(?:static|inline|extern|virtual|constexpr|public|private|func|override|class|final)\s+)*(?:[\w:*&<>,]+\s+)*?[*&]*([A-Za-z_][\w:~]*)\s*\([^;()]*(?:\([^;()]*\)[^;()]*)*\)\s*(?:(?:const|throws|rethrows|async|noexcept|override)\s*)*(?:->[^{;]*)?\{?\s*$/, kind: 'function', name: 1, exported: (m) => !/^static\b/.test(m.input.trim()) },
     { pattern: /^\s*(?:(?:public|private|internal|open|fileprivate)\s+)?(?:final\s+)?(?:class|struct|protocol|extension|enum)\s+([A-Za-z_]\w*)/, kind: 'class', name: 1, exported: () => true },
   ],
 };
 
 const IMPORT_PATTERNS: Record<Language, RegExp[]> = {
   typescript: [
-    /^\s*import\s+(?:type\s+)?(?:[\w*{}\s,$]+\s+from\s+)?['"]([^'"]+)['"]/,
-    /^\s*export\s+(?:type\s+)?(?:\*|\{[^}]*\})(?:\s+as\s+\w+)?\s+from\s+['"]([^'"]+)['"]/,
+    /^\s*(?:import|export)\b[^'"]*?\bfrom\s*['"]([^'"]+)['"]/,
+    /^\s*import\s*['"]([^'"]+)['"]/,
     /\brequire\(\s*['"]([^'"]+)['"]\s*\)/,
     /\bimport\(\s*['"]([^'"]+)['"]\s*\)/,
     /^\s*\}\s*from\s+['"]([^'"]+)['"]/,
@@ -350,11 +357,13 @@ export function parseSource(path: string, content: string): FileSymbols | null {
       if (/^\s*import\s*\($/.test(raw)) inGoImportBlock = true;
       else if (inGoImportBlock && /^\s*\)/.test(raw)) inGoImportBlock = false;
     }
+    if (raw.length > MAX_IMPORT_LINE) continue;
     for (const pattern of IMPORT_PATTERNS[language]) {
       if (language === 'go' && pattern.source.startsWith('^\\s+') && !inGoImportBlock) continue;
       const match = pattern.exec(raw);
       if (match?.[1]) imports.add(match[1]);
     }
+    if (code.length > MAX_DEFINITION_LINE) continue;
     for (const rule of RULES[language]) {
       const realMatch = rule.pattern.exec(code);
       if (!realMatch) continue;

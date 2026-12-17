@@ -103,6 +103,21 @@ describe('parseSource', () => {
     expect(name).toMatchObject({ kind: 'method', line: 9, endLine: 11, exported: true });
   });
 
+  it('stays fast on crafted lines that make backtracking regexes slow', () => {
+    const prefixes = ['', '  ', 'export const x', '  public ', '  public static ', 'import ', 'fun ', 'impl ', 'static int ', 'type X<', 'func ', 'def ', 'pub fn x', 'class '];
+    const units = [' a', 'a ', ' (', '(', ':', ' :', '<', 'a,', ' ->', '::', '*', ' public', ' from', "'", 'a.', ' =', 'a(', ') ', ' \t', 'x y'];
+    const lines: string[] = [];
+    for (const prefix of prefixes) {
+      for (const unit of units) {
+        for (const length of [120, 399, 3000]) lines.push(`${prefix}${unit.repeat(Math.ceil(length / unit.length))}`.slice(0, length));
+      }
+    }
+    const content = lines.join('\n');
+    const started = performance.now();
+    for (const extension of ['ts', 'py', 'go', 'rs', 'java', 'kt', 'cs', 'rb', 'php', 'c', 'swift']) parseSource(`crafted.${extension}`, content);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
   it('knows which files it can parse', () => {
     expect(languageOf('a/b.tsx')).toBe('typescript');
     expect(languageOf('a/b.kt')).toBe('jvm');
@@ -237,10 +252,16 @@ describe('readTarGz', () => {
         Buffer.alloc(1024),
       ]),
     );
-    const entries = readTarGz(archive, (path) => path.endsWith('.ts'));
+    const entries = readTarGz(archive, (path) => path.endsWith('.ts'), 1_000_000);
     expect(entries.map((entry) => entry.path)).toEqual(['acme-app-abc/src/a.ts', longName]);
     expect(entries[0]!.content.toString()).toBe('export const a = 1;\n');
     expect(entries[1]!.content.toString()).toBe('long\n');
+  });
+
+  it('refuses to inflate past its limit', () => {
+    const bomb = gzipSync(Buffer.alloc(5_000_000));
+    expect(bomb.length).toBeLessThan(10_000);
+    expect(() => readTarGz(bomb, () => true, 1_000_000)).toThrow(RangeError);
   });
 });
 

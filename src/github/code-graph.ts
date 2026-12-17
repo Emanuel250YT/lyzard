@@ -125,12 +125,15 @@ export async function loadCodeGraph(
   };
   let fetched = 0;
   const totalBytes = blobs.reduce((sum, entry) => sum + (entry.size ?? 0), 0);
-  if (misses.length >= TARBALL_MIN_MISSES && totalBytes <= TARBALL_MAX_BYTES) {
+  // A truncated tree undercounts the repository, so its size says nothing about the tarball's.
+  if (!tree.truncated && misses.length >= TARBALL_MIN_MISSES && totalBytes <= TARBALL_MAX_BYTES) {
     // GitHub's tarball has one top folder ("owner-repo-sha/") before the repository's paths.
     const bySha = new Map(misses.map((entry) => [entry.path!, entry.sha!]));
     const { data } = await octokit.rest.repos.downloadTarballArchive({ owner: repo.owner, repo: repo.repo, ref });
     const archive = Buffer.from(data as ArrayBuffer);
-    for (const entry of readTarGz(archive, (path) => bySha.has(path.slice(path.indexOf('/') + 1)))) {
+    // Tar adds a 512-byte header and up to 511 bytes of padding per entry, plus a few for folders.
+    const limit = totalBytes + (tree.tree.length + 16) * 1024;
+    for (const entry of readTarGz(archive, (path) => bySha.has(path.slice(path.indexOf('/') + 1)), limit)) {
       const path = entry.path.slice(entry.path.indexOf('/') + 1);
       store(path, bySha.get(path)!, entry.content.toString('utf8'));
       fetched += 1;
