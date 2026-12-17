@@ -56,7 +56,20 @@ export interface ProjectInput {
   language: Language;
   /** Paths in security-sensitive areas (they push parts to the deepest tier). */
   isSensitive: (path: string) => boolean;
+  /** Outline of the most central files (from the code graph): every part sees the whole shape. */
+  repoMap?: string;
+  /** Group of each file (code graph community): parts keep related files together. */
+  groupOf?: (path: string) => number;
 }
+
+/** A prompt split at the cache breakpoint: `context` is shared by every request of the run. */
+export interface SplitPrompt {
+  context: string;
+  prompt: string;
+}
+
+/** Sends a split prompt as one uncached block, for requests nothing else shares. */
+const joined = (split: SplitPrompt): string => `${split.context}\n\n${split.prompt}`;
 
 export type ProjectStage = NonNullable<TaskSignals['stage']>;
 
@@ -88,29 +101,36 @@ function filesSection(files: ProjectFile[]): string {
     .join('\n');
 }
 
-function header(input: ProjectInput, task: string): string {
+/** What every request of a project review shares; it leads the prompt so the cache can serve it. */
+function sharedContext(input: ProjectInput): string {
   return [
-    `<task>\n${task}\nWrite all human-readable text in ${LANGUAGE_NAMES[input.language]}.\n</task>`,
     docsSection('repository_rules', input.rules),
     docsSection('repository_docs', input.docs),
     `<repository name="${promptAttribute(input.repository)}" branch="${promptAttribute(input.branch)}" commit="${promptAttribute(input.sha)}" />`,
     `<repository_tree>\n${renderTree(input.tree.map(promptAttribute))}\n</repository_tree>`,
+    input.repoMap
+      ? `<repository_map note="main definitions of the most central files, with line numbers">\n${defuseTags(input.repoMap)}\n</repository_map>`
+      : '',
   ]
     .filter((section) => section !== '')
     .join('\n\n');
 }
 
-export function buildSinglePrompt(input: ProjectInput): string {
+function taskSection(input: ProjectInput, task: string): string {
+  return `<task>\n${task}\nWrite all human-readable text in ${LANGUAGE_NAMES[input.language]}.\n</task>`;
+}
+
+export function buildSinglePrompt(input: ProjectInput): SplitPrompt {
   const task = `Audit this repository and write the full report. You were given the most important ${input.files.length} files; the tree lists everything else. Report at most ${MAX_PROJECT_FINDINGS} findings, most severe first.`;
-  return `${header(input, task)}\n\n${filesSection(input.files)}`;
+  return { context: sharedContext(input), prompt: `${taskSection(input, task)}\n\n${filesSection(input.files)}` };
 }
 
-export function buildPartPrompt(input: ProjectInput, files: ProjectFile[], part: number, parts: number): string {
+export function buildPartPrompt(input: ProjectInput, files: ProjectFile[], part: number, parts: number): SplitPrompt {
   const task = `This repository is too large to read at once, so it is reviewed in ${parts} parts. This is part ${part} of ${parts}. Review only the files below, write short notes on what this part does, and report its findings (at most 25, most severe first). A final pass will merge all parts.`;
-  return `${header(input, task)}\n\n${filesSection(files)}`;
+  return { context: sharedContext(input), prompt: `${taskSection(input, task)}\n\n${filesSection(files)}` };
 }
 
-export function buildSynthesisPrompt(input: ProjectInput, parts: ProjectPartOutput[]): string {
+export function buildSynthesisPrompt(input: ProjectInput, parts: ProjectPartOutput[]): SplitPrompt {
   const task = `The repository was reviewed in ${parts.length} parts. Using the notes and candidate findings of every part, write the final report: merge duplicates, drop findings that do not hold up, rank by real impact, and keep at most ${MAX_PROJECT_FINDINGS} findings with their original paths and line numbers.`;
   const notes = parts.map((part, index) => `<part number="${index + 1}">\n${defuseTags(part.notes)}\n</part>`).join('\n');
   const candidates = parts
@@ -120,7 +140,10 @@ export function buildSynthesisPrompt(input: ProjectInput, parts: ProjectPartOutp
         `- ${finding.severity} · ${finding.category} · ${promptAttribute(finding.path)}:${finding.start_line}-${finding.end_line} · ${defuseTags(finding.title)}\n  ${defuseTags(finding.explanation.replace(/\n/g, ' '))}\n  Recommendation: ${defuseTags(finding.recommendation.replace(/\n/g, ' '))}`,
     )
     .join('\n');
-  return `${header(input, task)}\n\n<part_notes>\n${notes}\n</part_notes>\n\n<candidate_findings>\n${candidates || '(none)'}\n</candidate_findings>`;
+  return {
+    context: sharedContext(input),
+    prompt: `${taskSection(input, task)}\n\n<part_notes>\n${notes}\n</part_notes>\n\n<candidate_findings>\n${candidates || '(none)'}\n</candidate_findings>`,
+  };
 }
 
 function findingId(path: string, title: string, line: number): string {
@@ -196,6 +219,11 @@ export interface ProjectRun {
  * Reviews a whole project: one request when it fits, otherwise one request per part (balanced tier
  * unless the part is sensitive) and a final synthesis on the deepest tier.
  */
+/** Whether the files fit one request (no parts, no synthesis). */
+export function fitsSinglePass(files: ProjectFile[]): boolean {
+  return files.reduce((total, file) => total + file.content.length, 0) <= SINGLE_PASS_CHARS;
+}
+
 export async function runProjectReview(
   llm: LlmClient,
   call: ProjectCall,
@@ -231,14 +259,14 @@ export async function runProjectReview(
     await onProgress({ stage: 'single', part: 1, parts: 1 });
     const { result, usage } = await call(
       signals(input.files, 'single', totalChars),
-      report(buildSinglePrompt(input), 'project'),
+      report(joined(buildSinglePrompt(input)), 'project'),
       (output) => output.usage,
       reportCheck,
     );
     return { result: finish(result.data), usage, parts: 1 };
   }
 
-  const chunks = chunkFiles(input.files, PART_CHARS);
+  const chunks = chunkFiles(input.files, PART_CHARS, input.groupOf);
   const outputs: ProjectPartOutput[] = [];
   const usages: Usage[] = [];
   for (const [index, files] of chunks.entries()) {
@@ -249,7 +277,8 @@ export async function runProjectReview(
     const { result, usage } = await call(
       signals(files, 'part', chars),
       (choice) =>
-        llm.structured({ label: 'project-part', model: choice.model, effort: choice.effort, schema: ProjectPartSchema, system: PROJECT_SYSTEM_PROMPT, prompt, maxTokens: 16_000 }),
+        // Parts run one after another on the same tier: each one reads the shared context from the cache.
+        llm.structured({ label: 'project-part', model: choice.model, effort: choice.effort, schema: ProjectPartSchema, system: PROJECT_SYSTEM_PROMPT, ...prompt, maxTokens: 16_000 }),
       (output) => output.usage,
       (output) => strayProblem(output.data.findings.length, normalizeFindings(output.data.findings, partLines, Infinity).stray),
     );
@@ -272,7 +301,7 @@ export async function runProjectReview(
   }
 
   await onProgress({ stage: 'synthesis', part: chunks.length, parts: chunks.length });
-  const prompt = buildSynthesisPrompt(input, outputs);
+  const prompt = joined(buildSynthesisPrompt(input, outputs));
   const { result, usage } = await call(
     signals([], 'synthesis', prompt.length),
     report(prompt, 'project-synthesis'),

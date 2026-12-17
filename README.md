@@ -167,17 +167,38 @@ every key. Lyzard never reads its configuration from the pull request itself.
 - **Job queue.** Webhooks are answered immediately and work runs in an in-process queue: one PR at a
   time per PR, several PRs in parallel, and a burst of pushes collapses into one review of the latest
   commit. CI analysis waits 30 seconds so sibling workflows are analyzed together.
-- **Claude calls** use structured outputs (validated with zod), streaming, prompt caching for the
-  system prompt, and the server-side refusal fallback on models that support it.
+- **Claude calls** use structured outputs (validated with zod), streaming, prompt caching, and the
+  server-side refusal fallback on models that support it. What a request shares with the next one leads
+  the prompt behind a cache breakpoint: repository rules and docs for reviews, the pull request and its
+  diff for chat and CI, the tree and repository map for every part of a project review.
+- **Code graph.** `src/graph` parses source files without native dependencies (TypeScript/JavaScript,
+  Python, Go, Rust, Java/Kotlin/Scala, C#, Ruby, PHP, C/C++): definitions with their line ranges,
+  imports and the identifiers each file uses. Imports are resolved per language (tsconfig `paths`,
+  `go.mod`, `crate::`, relative modules) and shared identifiers add weaker edges, like Aider's
+  repository map; PageRank ranks the files and label propagation groups them. Parsed files are cached
+  on disk by git blob SHA (`LYZARD_DATA_DIR/graph`), so a review only downloads and parses the files
+  that changed; a repository seen for the first time comes in one tarball.
+- **What a review reads.** Diffs first, with new-file line numbers. Then, for each changed file, the
+  new version: whole when it is short, otherwise the changed code with the whole function or class
+  around it, the imports, and an outline (signature and line) of everything else; files the diff already
+  shows whole are not repeated. Then the code outside the pull request that uses a definition it
+  changed (the blast radius, from the graph), with the lines that use it. After a push, an automatic
+  review sends only the files changed since the last review (a compare of the two commits) and keeps
+  the findings of the others; a push that changes no file of the pull request, like merging the base
+  branch, keeps the review without calling Claude. A force-push, a manual request or a failed review
+  reads everything again.
 - **Line accuracy.** Diffs are sent with new-file line numbers on every line; findings outside the diff
   are dropped, fixes carry the original lines and are re-located if the code moved before they are
   applied.
 - **Whole-project reviews.** Lyzard reads the branch's tree, drops generated, vendored, binary and
   credential files (`.env`, keys, certificates), and ranks the rest: manifests, the README, entry points
-  and sensitive code first, tests and docs last. It reads as many as fit `project.max_context_chars`.
+  and sensitive code first, tests and docs last; within a group, the files the code graph ranks
+  central come first. It reads as many as fit `project.max_context_chars`.
   Up to about 350K characters go in one request; bigger projects are read in parts on the balanced tier
-  (the deep tier for sensitive parts) and merged by a final request on the deep tier. Findings must point
-  at real lines of files Lyzard read; the rest are dropped.
+  (the deep tier for sensitive parts) and merged by a final request on the deep tier. Parts keep files
+  that depend on each other together, and every part sees the same tree and map of the most central
+  files, read from the cache after the first part. Findings must point at real lines of files Lyzard
+  read; the rest are dropped.
 
 ## Security
 
@@ -204,8 +225,14 @@ every key. Lyzard never reads its configuration from the pull request itself.
 
 Each review is one Claude request (two when it escalates). Docs-only PRs and short questions run on
 Haiku and cost a fraction of a cent; regular PRs run on Sonnet; only large or sensitive ones run on
-Opus. The footer of every dashboard shows the estimated cost. Cap it with `routing.max_tier`,
-`LYZARD_DAILY_BUDGET_USD`, `max_context_chars` or `ignore_paths`.
+Opus. The footer of every dashboard shows the estimated cost and the input and output tokens. Cap it
+with `routing.max_tier`, `LYZARD_DAILY_BUDGET_USD`, `max_context_chars` or `ignore_paths`.
+
+Most of a review's cost is input: the code Claude reads. Measured on this repository's own pull
+requests, excerpts cut a first review's context by a third to a half, and incremental reviews cut the
+follow-up pushes of a long pull request by about 85% (nine pushes on a 32-file PR: from about 650K to
+90K input tokens). Prompt caching bills repeated context at a tenth of the input price (a twentieth on
+Sonnet and Opus 5.5).
 
 A whole-project review costs more: a small project is one Sonnet request (well under a dollar), and a
 project read in parts costs one request per part plus an Opus request to merge them. The report shows

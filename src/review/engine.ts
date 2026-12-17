@@ -26,6 +26,28 @@ export interface ReviewInput {
   maxFindings: number;
   minSeverity: Severity;
   maxContextChars: number;
+  /** Show large changed files as excerpts instead of whole. */
+  excerpts?: boolean;
+  /** Rendered `<related_code>` section: code outside the PR that uses what it changes. */
+  related?: string;
+  /** Set when only the files changed since an earlier review are sent. */
+  incremental?: IncrementalScope | null;
+}
+
+/** An incremental review: what was reviewed before and is unchanged since. */
+export interface IncrementalScope {
+  sinceSha: string;
+  /** Files of the pull request unchanged since `sinceSha` (not sent again). */
+  unchanged: string[];
+  previousSummary: string;
+  /** Custom check results at `sinceSha`. */
+  previousChecks: CheckResult[];
+}
+
+export interface ReviewPrompt {
+  /** Stable per repository (rules, docs, custom checks): sent behind a cache breakpoint. */
+  context: string;
+  prompt: string;
 }
 
 export interface ReviewResult {
@@ -50,7 +72,7 @@ function docsSection(tag: string, docs: ContextDoc[]): string {
   return `<${tag}>\n${docs.map((doc) => `<doc path="${promptAttribute(doc.path)}">\n${defuseTags(doc.content)}\n</doc>`).join('\n')}\n</${tag}>`;
 }
 
-export function buildReviewPrompt(input: ReviewInput, context: PreparedContext): string {
+export function buildReviewPrompt(input: ReviewInput, context: PreparedContext): ReviewPrompt {
   const checks =
     input.checks.length === 0
       ? ''
@@ -66,20 +88,43 @@ export function buildReviewPrompt(input: ReviewInput, context: PreparedContext):
           )
           .join('\n')}\n</previous_findings>`;
 
-  return [
+  const incremental = input.incremental;
+  const scope = incremental
+    ? `This pull request was already reviewed at commit ${promptAttribute(incremental.sinceSha.slice(0, 12))}. Only the files below changed since then: review them (the whole change to each file is shown). The other files of the pull request, listed in <already_reviewed>, are unchanged and keep their findings: do not report on them. Write the summary for the whole pull request, updating the previous one.`
+    : '';
+  const reviewed = incremental
+    ? [
+        `<already_reviewed note="unchanged since the previous review; not shown">\n${incremental.unchanged.map(promptAttribute).join('\n') || '(none)'}\n</already_reviewed>`,
+        `<previous_summary>\n${defuseTags(incremental.previousSummary || '(none)')}\n</previous_summary>`,
+        input.checks.length > 0 && incremental.previousChecks.length > 0
+          ? `<previous_checks note="custom check results at the previous review. A check that failed because of an unchanged file still fails: keep its status and details unless this change fixes it.">\n${incremental.previousChecks
+              .map((check) => `- ${promptAttribute(check.name)}: ${check.status}${check.details ? ` — ${defuseTags(check.details)}` : ''}`)
+              .join('\n')}\n</previous_checks>`
+          : '',
+      ]
+        .filter((section) => section !== '')
+        .join('\n\n')
+    : '';
+
+  // Rules, docs and custom checks change with the default branch, not with each review: they lead
+  // the prompt so the cache can serve them to the next request on this repository.
+  const stable = [docsSection('repository_rules', input.rules), docsSection('repository_docs', input.docs), checks]
+    .filter((section) => section !== '')
+    .join('\n\n');
+  const prompt = [
     `<task>
-Review this pull request (${promptAttribute(input.headRef)} → ${promptAttribute(input.baseRef)}). Report at most ${input.maxFindings} findings, only with severity ${input.minSeverity} or higher, most severe first.
+Review this pull request (${promptAttribute(input.headRef)} → ${promptAttribute(input.baseRef)}). Report at most ${input.maxFindings} findings, only with severity ${input.minSeverity} or higher, most severe first.${scope ? `\n${scope}` : ''}
 Write all human-readable text in ${LANGUAGE_NAMES[input.language]}.
 </task>`,
-    docsSection('repository_rules', input.rules),
-    docsSection('repository_docs', input.docs),
-    checks,
     previousSection,
     `<pull_request>\n<title>${defuseTags(input.title)}</title>\n<author>${defuseTags(input.author)}</author>\n<description>\n${defuseTags(input.description || '(empty)')}\n</description>\n</pull_request>`,
+    reviewed,
+    input.related ?? '',
     context.text,
   ]
     .filter((section) => section !== '')
     .join('\n\n');
+  return { context: stable, prompt };
 }
 
 function findingId(path: string, title: string, line: number, headSha: string): string {
@@ -206,13 +251,15 @@ export function reviewQualityProblem(result: Pick<ReviewResult, 'proposedFinding
 }
 
 export async function runReview(llm: LlmClient, input: ReviewInput, choice: ModelChoice): Promise<ReviewResult> {
-  const context = prepareDiffContext(input.files, input.maxContextChars);
+  const context = prepareDiffContext(input.files, input.maxContextChars, { excerpts: input.excerpts ?? false });
+  const prompt = buildReviewPrompt(input, context);
   const { data, usage } = await llm.structured({
     label: 'review',
     model: choice.model,
     schema: ReviewOutputSchema,
     system: REVIEW_SYSTEM_PROMPT,
-    prompt: buildReviewPrompt(input, context),
+    ...(prompt.context ? { context: prompt.context } : {}),
+    prompt: prompt.prompt,
     effort: choice.effort,
   });
   return { ...normalizeReview(data, input, context), omittedFiles: context.omitted, usage };

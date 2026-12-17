@@ -112,20 +112,36 @@ export function filePriority(path: string, isSensitive: (path: string) => boolea
  * the most important files (manifests, entry points, sensitive code, then the rest of the code,
  * then tests and docs) until the character budget is spent.
  */
-export function selectProjectFiles(entries: TreeEntry[], config: RepoConfig, maxChars: number): ProjectSelection {
+/** Paths a project review never reads: generated, vendored, ignored by the configuration, or secrets. */
+export function projectIgnore(config: RepoConfig): (path: string) => boolean {
   const ignored = picomatch(
     [...DEFAULT_IGNORED_PATHS, ...PROJECT_IGNORED_PATHS, ...config.review.ignore_paths, ...config.project.ignore_paths],
     { dot: true, nocase: true },
   );
   const secretFile = picomatch(SECRET_FILE_PATHS, { dot: true, nocase: true, ignore: SECRET_FILE_EXCEPTIONS });
+  return (path) => ignored(path) || secretFile(path);
+}
+
+/** Most points the code graph adds to the most central file (a manifest or README still leads). */
+const GRAPH_BONUS = 40;
+
+export function selectProjectFiles(
+  entries: TreeEntry[],
+  config: RepoConfig,
+  maxChars: number,
+  /** PageRank of each source file in the code graph: files the rest of the code relies on go first. */
+  rank?: Map<string, number>,
+): ProjectSelection {
+  const skip = projectIgnore(config);
   const isSensitive = createSensitivityCheck(config.routing.sensitive_paths);
   const candidates = entries
-    .filter((entry) => entry.size > 0 && entry.size <= MAX_PROJECT_FILE_BYTES && !ignored(entry.path) && !secretFile(entry.path))
+    .filter((entry) => entry.size > 0 && entry.size <= MAX_PROJECT_FILE_BYTES && !skip(entry.path))
     .sort((a, b) => a.path.localeCompare(b.path));
 
-  const ranked = [...candidates].sort(
-    (a, b) => filePriority(b.path, isSensitive) - filePriority(a.path, isSensitive) || a.path.localeCompare(b.path),
-  );
+  const topRank = rank ? Math.max(0, ...rank.values()) : 0;
+  const score = (path: string): number =>
+    filePriority(path, isSensitive) + (topRank > 0 ? GRAPH_BONUS * Math.sqrt((rank!.get(path) ?? 0) / topRank) : 0);
+  const ranked = [...candidates].sort((a, b) => score(b.path) - score(a.path) || a.path.localeCompare(b.path));
   const selected: TreeEntry[] = [];
   let used = 0;
   for (const entry of ranked) {
@@ -136,12 +152,16 @@ export function selectProjectFiles(entries: TreeEntry[], config: RepoConfig, max
   return { candidates, selected, candidateChars: candidates.reduce((total, entry) => total + entry.size, 0) };
 }
 
-/** Splits files into parts of at most `maxChars`, keeping each directory together where possible. */
-export function chunkFiles(files: ProjectFile[], maxChars: number): ProjectFile[][] {
+/**
+ * Splits files into parts of at most `maxChars`. With `groupOf` (code graph communities) files that
+ * depend on each other share a part; otherwise each directory stays together where possible.
+ */
+export function chunkFiles(files: ProjectFile[], maxChars: number, groupOf?: (path: string) => number): ProjectFile[][] {
   const parts: ProjectFile[][] = [];
   let current: ProjectFile[] = [];
   let size = 0;
-  for (const file of [...files].sort((a, b) => a.path.localeCompare(b.path))) {
+  const group = (path: string): number => groupOf?.(path) ?? Number.MAX_SAFE_INTEGER;
+  for (const file of [...files].sort((a, b) => group(a.path) - group(b.path) || a.path.localeCompare(b.path))) {
     if (current.length > 0 && size + file.content.length > maxChars) {
       parts.push(current);
       current = [];

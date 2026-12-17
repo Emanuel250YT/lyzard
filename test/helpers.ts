@@ -3,6 +3,7 @@ import type { z } from 'zod';
 import type { AppDeps } from '@/app/deps';
 import { createLogger } from '@/core/logger';
 import { JobQueue } from '@/core/queue';
+import { SymbolCache } from '@/graph/cache';
 import { MemoryStateLedger } from '@/ledger/memory';
 import type { StateLedger } from '@/ledger/types';
 import type { LlmClient, StructuredRequest, Usage } from '@/llm/client';
@@ -15,6 +16,8 @@ export interface FakeCall {
   model: string;
   effort: string;
   prompt: string;
+  /** The cached part of the prompt (also included at the start of `prompt`). */
+  context: string;
   system: string;
 }
 
@@ -39,7 +42,8 @@ export function fakeLlm(outputs: Record<string, unknown>): FakeLlm {
   return {
     calls,
     async structured<S extends z.ZodType>(request: StructuredRequest<S>) {
-      const call = { label: request.label, model: request.model, effort: request.effort, prompt: request.prompt, system: request.system };
+      const prompt = request.context ? `${request.context}\n\n${request.prompt}` : request.prompt;
+      const call = { label: request.label, model: request.model, effort: request.effort, prompt, context: request.context ?? '', system: request.system };
       calls.push(call);
       const configured = outputs[request.label];
       const output = typeof configured === 'function' ? (configured as (call: FakeCall) => unknown)(call) : configured;
@@ -82,6 +86,13 @@ export class FakeGitHub {
     const [method, path] = route.split(' ') as [string, string];
     const pattern = new RegExp(`^${path.replace(/:[a-z_]+/g, '[^/]+').replace(/\*/g, '.+')}$`);
     this.routes.push({ method, pattern, handler });
+    return this;
+  }
+
+  /** Like `on`, but checked before every route registered so far. */
+  override(route: string, handler: Handler): this {
+    this.on(route, handler);
+    this.routes.unshift(this.routes.pop()!);
     return this;
   }
 
@@ -130,6 +141,7 @@ export function testDeps(llm: LlmClient, ledger: StateLedger | null = new Memory
     mention: '@lyzard',
     mentionNames: ['lyzard'],
     stateSecret: 'test-secret',
+    symbols: new SymbolCache(null),
   };
 }
 

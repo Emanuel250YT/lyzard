@@ -117,6 +117,9 @@ export async function loadDashboard(context: DashboardContext): Promise<Dashboar
 function shrink(state: DashboardState, level: number): DashboardState {
   const copy = structuredClone(state);
   if (copy.review) {
+    // Without these the next review is a full one: slower, never wrong.
+    if (level >= 1) delete copy.review.walkthrough;
+    if (level >= 2) delete copy.review.reviewedFiles;
     copy.review.findings = copy.review.findings.map((finding) => ({
       ...finding,
       explanation: level >= 2 ? truncate(finding.explanation, 600) : finding.explanation,

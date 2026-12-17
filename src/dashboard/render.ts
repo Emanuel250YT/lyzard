@@ -173,6 +173,7 @@ export function renderDashboardBody(state: DashboardState, options: RenderOption
         model: usage.model,
         route: routeLabel(usage, m),
         input: formatTokens(usage.inputTokens),
+        cached: usage.cacheReadTokens > 0 ? formatTokens(usage.cacheReadTokens) : null,
         output: formatTokens(usage.outputTokens),
         costUsd: usage.costUsd,
       }),

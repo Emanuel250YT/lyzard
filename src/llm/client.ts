@@ -15,6 +15,12 @@ export interface StructuredRequest<S extends z.ZodType> {
   model: string;
   schema: S;
   system: string;
+  /**
+   * Stable text sent before `prompt` behind a cache breakpoint: repository rules and docs, the part
+   * every request of a multi-request job shares. A repeat within five minutes reads it at a
+   * twentieth of the input price instead of paying for it again.
+   */
+  context?: string;
   prompt: string;
   effort: Effort;
   maxTokens?: number;
@@ -123,7 +129,17 @@ export function createLlmClient(options: LlmClientOptions): LlmClient {
           ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const }
           : {}),
         system: [{ type: 'text', text: request.system, cache_control: { type: 'ephemeral' } }],
-        messages: [{ role: 'user', content: request.prompt }],
+        messages: [
+          {
+            role: 'user',
+            content: request.context
+              ? [
+                  { type: 'text', text: request.context, cache_control: { type: 'ephemeral' } },
+                  { type: 'text', text: request.prompt },
+                ]
+              : request.prompt,
+          },
+        ],
         output_config: {
           effort: request.effort,
           format: betaZodOutputFormat(request.schema),
@@ -150,6 +166,7 @@ export function createLlmClient(options: LlmClientOptions): LlmClient {
         {
           label: request.label,
           ...usage,
+          cacheWriteTokens: cacheWrite,
           requestedModel: request.model,
           effort: request.effort,
           stopReason: message.stop_reason,

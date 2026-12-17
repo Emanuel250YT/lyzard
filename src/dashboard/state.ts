@@ -44,6 +44,13 @@ export interface ReviewState {
   usage: Usage | null;
   error: string | null;
   note: string | null;
+  /** Per-file walkthrough, kept so an incremental review can update it. */
+  walkthrough?: Array<{ path: string; change: string }>;
+  /**
+   * Files of the pull request Claude was shown at `sha` (diff included). An incremental review sends
+   * again only the files changed since, plus any not in this list. Absent: the next review is full.
+   */
+  reviewedFiles?: string[];
 }
 
 export interface CiGroupState {
