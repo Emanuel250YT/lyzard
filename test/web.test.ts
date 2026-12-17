@@ -49,6 +49,11 @@ describe('web sessions', () => {
     expect(safeReturnTo('//evil.example')).toBe('/');
     expect(safeReturnTo('/\\evil.example')).toBe('/');
     expect(safeReturnTo('https://evil.example')).toBe('/');
+    // Dot segments that normalize into a protocol-relative URL.
+    expect(safeReturnTo('/.//evil.example')).toBe('/');
+    expect(safeReturnTo('/a/..//evil.example')).toBe('/');
+    expect(safeReturnTo('/%2e//evil.example')).toBe('/');
+    expect(safeReturnTo('/r/acme/../acme/app?tab=reports')).toBe('/r/acme/app?tab=reports');
   });
 
   it('picks Spanish only when the browser prefers it', () => {
