@@ -2,6 +2,7 @@ import { type PrJobContext, dashboardContext } from '@/app/deps';
 import type { RepoConfig } from '@/config/repo-config';
 import { truncate } from '@/core/text';
 import { loadDashboard } from '@/dashboard/store';
+import { retargetAndDelete } from '@/jobs/branches';
 import { hasWriteAccess } from '@/github/permissions';
 import { loadRepoConfig } from '@/github/repo-context';
 import { type Octokit, type PrRef, type PullRequestInfo, fetchPullRequest, isStatus, prKey } from '@/github/types';
@@ -83,25 +84,9 @@ async function mergeState(octokit: Octokit, pr: PrRef, wait: (ms: number) => Pro
  * branch through the API would close them.
  */
 async function deleteBranch(octokit: Octokit, info: PullRequestInfo): Promise<boolean> {
-  const { owner, repo } = info.ref;
-  const dependents = await octokit.paginate(octokit.rest.pulls.list, {
-    owner,
-    repo,
-    state: 'open',
-    base: info.headRef,
-    per_page: 100,
-  });
-  for (const dependent of dependents) {
-    await octokit.rest.pulls.update({ owner, repo, pull_number: dependent.number, base: info.baseRef });
-  }
-  try {
-    await octokit.rest.git.deleteRef({ owner, repo, ref: `heads/${info.headRef}` });
-    return true;
-  } catch (error) {
-    // Already gone: the repository deletes merged branches itself.
-    if (isStatus(error, 404, 422) && /does not exist|not found/i.test(error instanceof Error ? error.message : '')) return true;
-    throw error;
-  }
+  // Gone already counts: the repository may delete merged branches itself.
+  const result = await retargetAndDelete(octokit, { owner: info.ref.owner, repo: info.ref.repo }, info.headRef, info.baseRef);
+  return result !== 'protected';
 }
 
 function errorMessage(error: unknown): string {

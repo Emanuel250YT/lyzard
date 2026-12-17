@@ -14,6 +14,12 @@ import {
 } from '@/project/schema';
 import type { TaskSignals } from '@/routing/router';
 
+/**
+ * Output room for every project request. Thinking counts against it: a sensitive part on the deepest
+ * tier spent 16,000 tokens before writing its answer. Only what is used is billed.
+ */
+const PROJECT_MAX_OUTPUT = 64_000;
+
 /** Projects up to this size are read in one request; bigger ones in parts plus a final synthesis. */
 export const SINGLE_PASS_CHARS = 350_000;
 export const PART_CHARS = 300_000;
@@ -259,7 +265,7 @@ export async function runProjectReview(
     recommendations: output.recommendations.slice(0, 8),
   });
   const report = (prompt: string, label: string) => (choice: ModelChoice) =>
-    llm.structured({ label, model: choice.model, effort: choice.effort, schema: ProjectReportSchema, system: PROJECT_SYSTEM_PROMPT, prompt, maxTokens: 32_000 });
+    llm.structured({ label, model: choice.model, effort: choice.effort, schema: ProjectReportSchema, system: PROJECT_SYSTEM_PROMPT, prompt, maxTokens: PROJECT_MAX_OUTPUT });
   const reportCheck = (output: { data: ProjectReportOutput }) =>
     strayProblem(output.data.findings.length, normalizeFindings(output.data.findings, lineCounts, Infinity).stray);
 
@@ -290,7 +296,7 @@ export async function runProjectReview(
         signals(files, 'part', chars),
         (choice) =>
           // Parts run one after another on the same tier: each one reads the shared context from the cache.
-          llm.structured({ label: 'project-part', model: choice.model, effort: choice.effort, schema: ProjectPartSchema, system: PROJECT_SYSTEM_PROMPT, ...prompt, maxTokens: 16_000 }),
+          llm.structured({ label: 'project-part', model: choice.model, effort: choice.effort, schema: ProjectPartSchema, system: PROJECT_SYSTEM_PROMPT, ...prompt, maxTokens: PROJECT_MAX_OUTPUT }),
         (output) => output.usage,
         (output) => strayProblem(output.data.findings.length, normalizeFindings(output.data.findings, partLines, Infinity).stray),
       );

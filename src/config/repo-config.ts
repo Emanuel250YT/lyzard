@@ -113,6 +113,16 @@ export const RepoConfigSchema = z
         hold_label: z.string().min(1).default('lyzard-hold'),
       })
       .prefault({}),
+    cleanup: z
+      .object({
+        /**
+         * Delete the branch of every merged pull request, merged by Lyzard or by hand, plus a daily
+         * sweep of branches merged earlier. Never the default branch, a protected branch, a branch
+         * with commits after the merge, or one another open pull request comes from.
+         */
+        merged_branches: z.boolean().default(false),
+      })
+      .prefault({}),
     dashboard: z
       .object({
         /** Move the dashboard comment to the bottom after a new push when it got buried. */
