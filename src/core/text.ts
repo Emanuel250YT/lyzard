@@ -57,6 +57,13 @@ export function promptAttribute(text: string): string {
   return text.replace(/[&"<>\r\n]/g, (char) => ({ '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' })[char] ?? ' ');
 }
 
+const ATTRIBUTE_ENTITIES: Record<string, string> = { amp: '&', quot: '"', lt: '<', gt: '>' };
+
+/** Undoes `promptAttribute` on a value the model copied back, such as a path (`R&amp;D/a.md`). */
+export function restoreAttribute(text: string): string {
+  return text.replace(/&(amp|quot|lt|gt);/g, (_, name: string) => ATTRIBUTE_ENTITIES[name] ?? '');
+}
+
 /**
  * Cleans text written by the model before it is posted to GitHub: hidden HTML comments could forge
  * Lyzard's own markers, bare @mentions would notify people who never asked to be pinged, and quoted

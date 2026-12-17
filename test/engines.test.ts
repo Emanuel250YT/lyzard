@@ -127,6 +127,16 @@ describe('runReview', () => {
     expect(result.findings[0]?.fix).toMatchObject({ original: '<title>Users</title>', replacement: '<title>All users</title>' });
   });
 
+  it('matches paths the model copies back in their escaped form', () => {
+    const files = [{ ...input().files[0]!, path: 'R&D/user.ts' }];
+    const raw = output();
+    raw.findings[0]!.path = 'R&amp;D/user.ts';
+    raw.walkthrough = [{ path: 'R&amp;D/user.ts', change: 'Returns the name.' }];
+    const result = normalizeReview(raw, input({ files }), prepareDiffContext(files, 100_000));
+    expect(result.findings[0]?.path).toBe('R&D/user.ts');
+    expect(result.walkthrough).toEqual([{ path: 'R&D/user.ts', change: 'Returns the name.' }]);
+  });
+
   it('drops a suggested fix whose code holds something shaped like a credential', () => {
     const finding = { ...output().findings[0]!, fix: { replacement: `  return 'sk-ant-${'x'.repeat(30)}';`, description: 'Hard-code it.' } };
     const result = normalizeReview(output({ findings: [finding] }), input(), prepareDiffContext(input().files, 100_000));
